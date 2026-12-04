@@ -1,0 +1,13 @@
+# cargo-deny configuration for $0 automated CVE security & supply-chain checks
+
+[advisories]
+ignore = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

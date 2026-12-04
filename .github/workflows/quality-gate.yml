@@ -1,0 +1,74 @@
+name: Backend Quality Gate
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: quality-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+jobs:
+  quality-gate:
+    name: Rust Lint, Duplication, Security & Coverage Gate
+    # Linux runner costs 1x minutes (vs 2x Windows / 10x macOS), preserving GitHub's 2,000 free mins/month
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Full history enables accurate blame if SonarQube Cloud is connected
+          fetch-depth: 0
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Restore Cargo build cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install fast prebuilt cargo-llvm-cov & cargo-deny binaries
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,cargo-deny
+
+      - name: Prepare report output directory
+        run: mkdir -p coverage
+
+      - name: 1. Code Formatting Gate (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: 2. Static Analysis & Strict Clippy Gate
+        run: |
+          cargo clippy --all-targets --message-format=json > coverage/clippy.json
+          cargo clippy --all-targets -- -D warnings
+
+      - name: 3. Code Duplication Gate (jscpd <= 3% threshold)
+        run: npx --yes jscpd@4 src/
+
+      - name: 4. Dependency CVE & Supply-Chain Security Gate (cargo-deny)
+        run: cargo deny check advisories bans sources
+
+      - name: 5. Architecture Boundaries, Tests & Coverage Gate (lcov)
+        run: |
+          cargo llvm-cov --all-targets --lcov --output-path coverage/lcov.info --fail-under-lines 75
+          cargo llvm-cov report --summary-only
+
+      - name: 6. Upload to SonarQube Cloud (Optional — Active only when SONAR_TOKEN is set)
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v5
+        with:
+          args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}

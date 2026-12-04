@@ -35,18 +35,36 @@ pub struct ApiResponse<T: Serialize> {
 }
 
 impl<T: Serialize> ApiResponse<T> {
-    #[must_use]
-    pub fn ok(data: T, message: impl Into<String>, correlation_id: impl Into<String>) -> Self {
+    fn success_envelope(
+        code: ResponseCode,
+        reason: SuccessReason,
+        data: T,
+        meta: Option<PaginationMeta>,
+        message: impl Into<String>,
+        correlation_id: impl Into<String>,
+    ) -> Self {
         Self {
             success: true,
-            code: ResponseCode::Ok.as_u16(),
-            status: serde_json::Value::String(SuccessReason::Ok.as_str().to_string()),
+            code: code.as_u16(),
+            status: serde_json::Value::String(reason.as_str().to_string()),
             message: message.into(),
             correlation_id: correlation_id.into(),
             data: Some(data),
-            meta: None,
+            meta,
             errors: None,
         }
+    }
+
+    #[must_use]
+    pub fn ok(data: T, message: impl Into<String>, correlation_id: impl Into<String>) -> Self {
+        Self::success_envelope(
+            ResponseCode::Ok,
+            SuccessReason::Ok,
+            data,
+            None,
+            message,
+            correlation_id,
+        )
     }
 
     #[must_use]
@@ -56,30 +74,26 @@ impl<T: Serialize> ApiResponse<T> {
         message: impl Into<String>,
         correlation_id: impl Into<String>,
     ) -> Self {
-        Self {
-            success: true,
-            code: ResponseCode::Ok.as_u16(),
-            status: serde_json::Value::String(SuccessReason::Ok.as_str().to_string()),
-            message: message.into(),
-            correlation_id: correlation_id.into(),
-            data: Some(data),
-            meta: Some(meta),
-            errors: None,
-        }
+        Self::success_envelope(
+            ResponseCode::Ok,
+            SuccessReason::Ok,
+            data,
+            Some(meta),
+            message,
+            correlation_id,
+        )
     }
 
     #[must_use]
     pub fn created(data: T, message: impl Into<String>, correlation_id: impl Into<String>) -> Self {
-        Self {
-            success: true,
-            code: ResponseCode::Created.as_u16(),
-            status: serde_json::Value::String(SuccessReason::Created.as_str().to_string()),
-            message: message.into(),
-            correlation_id: correlation_id.into(),
-            data: Some(data),
-            meta: None,
-            errors: None,
-        }
+        Self::success_envelope(
+            ResponseCode::Created,
+            SuccessReason::Created,
+            data,
+            None,
+            message,
+            correlation_id,
+        )
     }
 }
 
