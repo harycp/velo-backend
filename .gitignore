@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Coverage & profiling
+/coverage/
+*.profraw
+lcov.info
+
+# OS & IDE noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
