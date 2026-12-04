@@ -19,19 +19,26 @@ use axum::{
     response::IntoResponse,
     Router,
 };
+use sqlx::PgPool;
 use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 
 use crate::{
     config::AppConfig,
     modules::system::{
         handler::http::{fallback_not_found, routes as system_routes},
+        repository::SystemRepository,
         usecase::SystemUsecase,
     },
     pkg::{
+        cache::{HybridCache, UpstashRedis},
         constants::{
             HEADER_CORRELATION_ID, HEADER_IDEMPOTENCY_KEY, HEADER_WORKSPACE_ID, MAX_JSON_BODY_BYTES,
         },
-        error::AppError,
+        database::{
+            postgres::{connect_pool, connect_pool_lazy, run_migrations},
+            TxManager,
+        },
+        error::{AppError, AppResult},
         middleware::{
             correlation_id::correlation_id_middleware,
             rate_limiter::{rate_limit_middleware, IpRateLimiter},
@@ -39,9 +46,59 @@ use crate::{
     },
 };
 
-/// Constructs the complete Axum HTTP application router with all perimeter middlewares attached.
-pub fn build_app_router(cfg: &AppConfig) -> Router {
-    let system_usecase = SystemUsecase::new(cfg.app_name.clone(), cfg.app_env.as_str());
+/// Shared infrastructure container wired once at process startup and passed to feature modules.
+#[derive(Clone)]
+pub struct AppInfra {
+    pub db_pool: PgPool,
+    pub tx_manager: TxManager,
+    pub cache: HybridCache,
+}
+
+impl AppInfra {
+    /// Connects eagerly to PostgreSQL (and Upstash Redis if configured) and optionally applies migrations.
+    pub async fn connect(cfg: &AppConfig) -> AppResult<Self> {
+        if cfg.database.auto_migrate {
+            let migration_url = cfg
+                .database
+                .direct_url
+                .as_ref()
+                .unwrap_or(&cfg.database.url);
+            run_migrations(migration_url).await?;
+        }
+
+        let db_pool = connect_pool(&cfg.database).await?;
+        let tx_manager = TxManager::new(db_pool.clone());
+
+        let l2 = match &cfg.redis.url {
+            Some(url) => UpstashRedis::connect(url).await?,
+            None => UpstashRedis::disabled(),
+        };
+        let cache = HybridCache::new(l2);
+
+        Ok(Self {
+            db_pool,
+            tx_manager,
+            cache,
+        })
+    }
+
+    /// Builds lazy infrastructure handles without opening sockets (ideal for pure HTTP router tests).
+    pub fn lazy_for_tests(cfg: &AppConfig) -> AppResult<Self> {
+        let db_pool = connect_pool_lazy(&cfg.database)?;
+        let tx_manager = TxManager::new(db_pool.clone());
+        Ok(Self {
+            db_pool,
+            tx_manager,
+            cache: HybridCache::l1_only(),
+        })
+    }
+}
+
+/// Constructs the complete Axum HTTP router using explicit shared infrastructure handles.
+pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
+    let system_repo = SystemRepository::new(infra.db_pool, infra.cache);
+    let system_usecase =
+        SystemUsecase::new(cfg.app_name.clone(), cfg.app_env.as_str(), system_repo);
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
     let allowed_origins = cfg
@@ -86,4 +143,10 @@ pub fn build_app_router(cfg: &AppConfig) -> Router {
         .layer(cors_layer)
         .layer(panic_layer)
         .layer(middleware::from_fn(correlation_id_middleware))
+}
+
+/// Convenience builder for unit/router tests that do not require live external sockets.
+pub fn build_app_router(cfg: &AppConfig) -> AppResult<Router> {
+    let infra = AppInfra::lazy_for_tests(cfg)?;
+    Ok(build_app_router_with_infra(cfg, infra))
 }

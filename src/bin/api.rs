@@ -10,8 +10,9 @@
 use std::{net::SocketAddr, process::ExitCode};
 
 use finance_backend::{
-    build_app_router,
+    build_app_router_with_infra,
     config::{AppConfig, AppEnv},
+    AppInfra,
 };
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -50,6 +51,14 @@ async fn main() -> ExitCode {
 
     init_tracing(cfg.app_env);
 
+    let infra = match AppInfra::connect(&cfg).await {
+        Ok(infra) => infra,
+        Err(err) => {
+            tracing::error!(error = %err, "Failed to initialize PostgreSQL / Upstash Redis infrastructure");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let bind_addr = cfg.bind_address();
     let listener = match TcpListener::bind(&bind_addr).await {
         Ok(listener) => listener,
@@ -63,10 +72,11 @@ async fn main() -> ExitCode {
         service = %cfg.app_name,
         env = %cfg.app_env.as_str(),
         address = %bind_addr,
+        redis_l2_enabled = infra.cache.is_l2_enabled(),
         "Finance Backend HTTP server listening"
     );
 
-    let app = build_app_router(&cfg);
+    let app = build_app_router_with_infra(&cfg, infra);
     let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

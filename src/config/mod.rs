@@ -1,17 +1,21 @@
 //! Strongly-typed startup configuration with secret redaction (`SecretString`).
 //! Fails fast at process boot if any invariant or production secret rule is violated.
 
-use std::{env, num::NonZeroU32};
+use std::{env, num::NonZeroU32, str::FromStr};
 
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::pkg::{
     constants::{
-        DEFAULT_APP_NAME, DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, DEFAULT_RATE_LIMIT_PER_MINUTE,
+        DEFAULT_APP_NAME, DEFAULT_DB_ACQUIRE_TIMEOUT_SECS, DEFAULT_DB_MAX_CONNECTIONS,
+        DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, DEFAULT_RATE_LIMIT_PER_MINUTE,
         MIN_PRODUCTION_SECRET_LEN,
     },
     error::{AppError, AppResult, ErrorReason},
 };
+
+const DEV_DEFAULT_JWT_SECRET: &str = "dev-only-change-me-at-least-32-characters-long";
+const DEV_DEFAULT_DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppEnv {
@@ -28,7 +32,9 @@ impl AppEnv {
             "prod" | "production" => Ok(Self::Production),
             other => Err(AppError::bad_request(
                 ErrorReason::ValidationError,
-                format!("Nilai APP_ENV '{other}' tidak dikenali (gunakan development|staging|production)"),
+                format!(
+                    "Nilai APP_ENV '{other}' tidak dikenali (gunakan development|staging|production)"
+                ),
             )),
         }
     }
@@ -49,6 +55,20 @@ impl AppEnv {
 }
 
 #[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    pub url: SecretString,
+    pub direct_url: Option<SecretString>,
+    pub max_connections: u32,
+    pub acquire_timeout_secs: u64,
+    pub auto_migrate: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct RedisConfig {
+    pub url: Option<SecretString>,
+}
+
+#[derive(Debug, Clone)]
 pub struct AppConfig {
     pub app_name: String,
     pub app_env: AppEnv,
@@ -57,6 +77,55 @@ pub struct AppConfig {
     pub cors_allowed_origins: Vec<String>,
     pub rate_limit_per_minute: NonZeroU32,
     pub jwt_access_secret: SecretString,
+    pub database: DatabaseConfig,
+    pub redis: RedisConfig,
+}
+
+fn parse_positive_var<T>(raw_opt: Option<String>, key: &str, default: T) -> AppResult<T>
+where
+    T: FromStr + PartialOrd + From<u8>,
+{
+    let Some(raw) = raw_opt.filter(|v| !v.trim().is_empty()) else {
+        return Ok(default);
+    };
+    let parsed = raw.trim().parse::<T>().map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::ValidationError,
+            format!("{key} harus berupa bilangan bulat positif"),
+        )
+    })?;
+    if parsed <= T::from(0) {
+        return Err(AppError::bad_request(
+            ErrorReason::ValidationError,
+            format!("{key} harus lebih besar dari 0"),
+        ));
+    }
+    Ok(parsed)
+}
+
+fn parse_bool_var(raw_opt: Option<String>, default: bool) -> bool {
+    match raw_opt.as_deref().map(str::trim) {
+        Some("true" | "1" | "yes") => true,
+        Some("false" | "0" | "no") => false,
+        _ => default,
+    }
+}
+
+fn validate_url_scheme(url: &str, key: &str, allowed_schemes: &[&str]) -> AppResult<()> {
+    let trimmed = url.trim();
+    if allowed_schemes
+        .iter()
+        .any(|scheme| trimmed.starts_with(scheme))
+    {
+        return Ok(());
+    }
+    Err(AppError::bad_request(
+        ErrorReason::ValidationError,
+        format!(
+            "{key} harus diawali dengan salah satu skema: {}",
+            allowed_schemes.join(", ")
+        ),
+    ))
 }
 
 impl AppConfig {
@@ -82,31 +151,12 @@ impl AppConfig {
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_HTTP_HOST.to_string());
 
-        let http_port = match get_var("HTTP_PORT") {
-            Some(raw) => raw.trim().parse::<u16>().map_err(|_| {
-                AppError::bad_request(
-                    ErrorReason::ValidationError,
-                    format!("HTTP_PORT '{raw}' harus berupa angka port 1..=65535"),
-                )
-            })?,
-            None => DEFAULT_HTTP_PORT,
-        };
-        if http_port == 0 {
-            return Err(AppError::bad_request(
-                ErrorReason::ValidationError,
-                "HTTP_PORT tidak boleh bernilai 0",
-            ));
-        }
-
-        let rate_raw = match get_var("RATE_LIMIT_PER_MINUTE") {
-            Some(raw) => raw.trim().parse::<u32>().map_err(|_| {
-                AppError::bad_request(
-                    ErrorReason::ValidationError,
-                    "RATE_LIMIT_PER_MINUTE harus berupa bilangan bulat positif",
-                )
-            })?,
-            None => DEFAULT_RATE_LIMIT_PER_MINUTE,
-        };
+        let http_port = parse_positive_var(get_var("HTTP_PORT"), "HTTP_PORT", DEFAULT_HTTP_PORT)?;
+        let rate_raw = parse_positive_var(
+            get_var("RATE_LIMIT_PER_MINUTE"),
+            "RATE_LIMIT_PER_MINUTE",
+            DEFAULT_RATE_LIMIT_PER_MINUTE,
+        )?;
         let rate_limit_per_minute = NonZeroU32::new(rate_raw).ok_or_else(|| {
             AppError::bad_request(
                 ErrorReason::ValidationError,
@@ -122,15 +172,15 @@ impl AppConfig {
             .map(ToString::to_string)
             .collect::<Vec<_>>();
 
-        let secret_raw = match get_var("JWT_ACCESS_SECRET") {
-            Some(val) if !val.trim().is_empty() => val,
-            _ if app_env.is_production() => {
+        let secret_raw = match get_var("JWT_ACCESS_SECRET").filter(|v| !v.trim().is_empty()) {
+            Some(val) => val,
+            None if app_env.is_production() => {
                 return Err(AppError::bad_request(
                     ErrorReason::ValidationError,
                     "JWT_ACCESS_SECRET wajib dikonfigurasi pada environment production",
                 ));
             }
-            _ => "dev-only-change-me-at-least-32-characters-long".to_string(),
+            None => DEV_DEFAULT_JWT_SECRET.to_string(),
         };
 
         if app_env.is_production() && secret_raw.len() < MIN_PRODUCTION_SECRET_LEN {
@@ -143,8 +193,61 @@ impl AppConfig {
         }
 
         let jwt_access_secret = SecretString::from(secret_raw);
-        // Touch expose_secret only during validation if needed; Debug on SecretString prints `[REDACTED]`.
         let _ = jwt_access_secret.expose_secret().len();
+
+        let db_url_raw = match get_var("DATABASE_URL").filter(|v| !v.trim().is_empty()) {
+            Some(val) => val,
+            None if app_env.is_production() => {
+                return Err(AppError::bad_request(
+                    ErrorReason::ValidationError,
+                    "DATABASE_URL wajib dikonfigurasi pada environment production",
+                ));
+            }
+            None => DEV_DEFAULT_DATABASE_URL.to_string(),
+        };
+        validate_url_scheme(
+            &db_url_raw,
+            "DATABASE_URL",
+            &["postgres://", "postgresql://"],
+        )?;
+
+        let direct_url = match get_var("DIRECT_DATABASE_URL").filter(|v| !v.trim().is_empty()) {
+            Some(val) => {
+                validate_url_scheme(
+                    &val,
+                    "DIRECT_DATABASE_URL",
+                    &["postgres://", "postgresql://"],
+                )?;
+                Some(SecretString::from(val))
+            }
+            None => None,
+        };
+
+        let max_connections = parse_positive_var(
+            get_var("DB_MAX_CONNECTIONS"),
+            "DB_MAX_CONNECTIONS",
+            DEFAULT_DB_MAX_CONNECTIONS,
+        )?;
+        let acquire_timeout_secs = parse_positive_var(
+            get_var("DB_ACQUIRE_TIMEOUT_SECS"),
+            "DB_ACQUIRE_TIMEOUT_SECS",
+            DEFAULT_DB_ACQUIRE_TIMEOUT_SECS,
+        )?;
+        let auto_migrate = parse_bool_var(get_var("DB_AUTO_MIGRATE"), false);
+
+        let redis_url = match get_var("UPSTASH_REDIS_URL").filter(|v| !v.trim().is_empty()) {
+            Some(val) => {
+                validate_url_scheme(&val, "UPSTASH_REDIS_URL", &["redis://", "rediss://"])?;
+                Some(SecretString::from(val))
+            }
+            None if app_env.is_production() => {
+                return Err(AppError::bad_request(
+                    ErrorReason::ValidationError,
+                    "UPSTASH_REDIS_URL wajib dikonfigurasi pada environment production",
+                ));
+            }
+            None => None,
+        };
 
         Ok(Self {
             app_name,
@@ -154,6 +257,14 @@ impl AppConfig {
             cors_allowed_origins,
             rate_limit_per_minute,
             jwt_access_secret,
+            database: DatabaseConfig {
+                url: SecretString::from(db_url_raw),
+                direct_url,
+                max_connections,
+                acquire_timeout_secs,
+                auto_migrate,
+            },
+            redis: RedisConfig { url: redis_url },
         })
     }
 

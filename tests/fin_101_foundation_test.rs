@@ -18,7 +18,7 @@ use axum::{
 };
 use finance_backend::{
     build_app_router,
-    config::{AppConfig, AppEnv},
+    config::{AppConfig, AppEnv, DatabaseConfig, RedisConfig},
     domain::common::{PaginationQuery, SortOrder},
     pkg::{
         constants::HEADER_CORRELATION_ID,
@@ -51,6 +51,14 @@ fn sample_dev_config(rate_limit: u32) -> AppConfig {
         jwt_access_secret: SecretString::from(
             "dev-secret-at-least-32-characters-long!!".to_string(),
         ),
+        database: DatabaseConfig {
+            url: SecretString::from("postgres://postgres:postgres@127.0.0.1:5432/postgres"),
+            direct_url: None,
+            max_connections: 5,
+            acquire_timeout_secs: 2,
+            auto_migrate: false,
+        },
+        redis: RedisConfig { url: None },
     }
 }
 
@@ -95,11 +103,22 @@ fn config_validates_all_environments_defaults_and_rejects_invalid_inputs() {
         "JWT_ACCESS_SECRET",
         "super-secret-production-key-with-more-than-32-chars",
     );
+    prod_map.insert(
+        "DATABASE_URL",
+        "postgres://user:prod_pass@db.supabase.co:6543/postgres",
+    );
+    prod_map.insert(
+        "UPSTASH_REDIS_URL",
+        "rediss://default:prod_redis_token@eu1-demo.upstash.io:6379",
+    );
     let valid_cfg =
         AppConfig::from_lookup(|k| prod_map.get(k).map(|v| (*v).to_string())).expect("prod");
     assert_eq!(valid_cfg.app_env, AppEnv::Production);
     assert_eq!(valid_cfg.app_env.as_str(), "production");
-    assert!(!format!("{valid_cfg:?}").contains("super-secret-production-key"));
+    let dbg = format!("{valid_cfg:?}");
+    assert!(!dbg.contains("super-secret-production-key"));
+    assert!(!dbg.contains("prod_pass"));
+    assert!(!dbg.contains("prod_redis_token"));
 
     // 4. Reject invalid APP_ENV, HTTP_PORT, and RATE_LIMIT_PER_MINUTE
     assert!(AppConfig::from_lookup(|k| (k == "APP_ENV").then(|| "qa".to_string())).is_err());
@@ -222,7 +241,7 @@ fn wib_calendar_handles_leap_years_december_and_due_day_clamping() {
 
 #[tokio::test]
 async fn health_endpoint_and_404_return_unified_json_envelope_with_correlation_id() {
-    let app = build_app_router(&sample_dev_config(60));
+    let app = build_app_router(&sample_dev_config(60)).expect("router");
 
     // 1. Valid GET /health with custom X-Correlation-ID echoed back
     let req = Request::builder()
@@ -458,7 +477,7 @@ async fn correlation_id_fallback_and_connect_info_rate_limiter_work() {
 
 #[tokio::test]
 async fn l1_in_memory_rate_limiter_blocks_burst_with_429_json_envelope() {
-    let app = build_app_router(&sample_dev_config(2));
+    let app = build_app_router(&sample_dev_config(2)).expect("router");
 
     for _ in 0..2 {
         let ok_resp = app

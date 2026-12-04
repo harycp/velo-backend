@@ -53,7 +53,15 @@ fn strip_line_comment(line: &str) -> &str {
 }
 
 fn contains_token(code_line: &str, needle: &str) -> bool {
-    code_line.contains(needle)
+    if needle.contains("::") {
+        return code_line.contains(needle);
+    }
+
+    code_line.contains(&format!("{needle}::"))
+        || code_line.contains(&format!("use {needle};"))
+        || code_line.contains(&format!("use {needle} "))
+        || code_line.contains(&format!("use {needle}{{"))
+        || code_line.contains(&format!("extern crate {needle}"))
 }
 
 fn contains_float_primitive(code_line: &str) -> bool {
@@ -160,7 +168,7 @@ fn enforce_clean_architecture_layer_boundaries() {
                 continue;
             }
 
-            // 3a. Usecase Layer: Pure business flow only. Zero HTTP transport or raw SQL!
+            // 3a. Usecase Layer: Pure business flow only. Zero HTTP transport, raw SQL, or Redis driver!
             let usecase_rules: &[(&str, &str)] = &[
                 ("axum", "usecase/ must never import axum HTTP types"),
                 ("tower", "usecase/ must never import tower"),
@@ -169,6 +177,10 @@ fn enforce_clean_architecture_layer_boundaries() {
                 (
                     "sqlx",
                     "usecase/ must never import sqlx directly; use repository/ or TxManager",
+                ),
+                (
+                    "redis",
+                    "usecase/ must never import redis directly; use cache/ or repository/",
                 ),
                 ("::handler", "usecase/ must never depend on handler/"),
             ];
@@ -229,15 +241,22 @@ fn boundary_scanner_catches_simulated_violations() {
     let fake_usecase = r#"
         // use axum::Router; -> comments should be ignored!
         use sqlx::PgPool;
+        pub struct SafeReadinessDto {
+            pub redis: bool,
+        }
         pub struct BadMoney {
             pub amount: f64,
         }
     "#;
-    let rules: &[(&str, &str)] = &[("axum", "no axum"), ("sqlx", "no sqlx")];
+    let rules: &[(&str, &str)] = &[
+        ("axum", "no axum"),
+        ("sqlx", "no sqlx"),
+        ("redis", "no redis"),
+    ];
     let found = check_source_against_rules(Path::new("fake_usecase.rs"), fake_usecase, rules, true);
     assert_eq!(
         found.len(),
         2,
-        "Expected both sqlx import and f64 usage to be caught"
+        "Expected sqlx import and f64 usage to be caught without false-positive on field `redis`"
     );
 }

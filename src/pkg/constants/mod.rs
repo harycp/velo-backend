@@ -22,3 +22,18 @@ pub const MIN_PRODUCTION_SECRET_LEN: usize = 32;
 
 /// Maximum length accepted for inbound `X-Correlation-ID` headers before regenerating.
 pub const MAX_CORRELATION_ID_LEN: usize = 64;
+
+/// Default PostgreSQL pool size. Supabase Free pooler allows far more, but a small pool keeps RAM low.
+pub const DEFAULT_DB_MAX_CONNECTIONS: u32 = 10;
+
+/// Default time to wait for a free pooled connection before failing with 503.
+pub const DEFAULT_DB_ACQUIRE_TIMEOUT_SECS: u64 = 5;
+
+/// Maximum number of entries kept in the in-process L1 cache.
+pub const L1_CACHE_MAX_ENTRIES: u64 = 10_000;
+
+/// TTL used when a value read from Upstash L2 is copied into L1 (remaining L2 TTL is unknown).
+pub const L1_BACKFILL_TTL_SECS: u64 = 60;
+
+/// Hard timeout for a single Upstash command so a slow network never hangs a request.
+pub const L2_COMMAND_TIMEOUT_MS: u64 = 2_000;
