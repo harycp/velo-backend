@@ -9,7 +9,6 @@ use axum::{
     routing::post,
     Router,
 };
-use chrono::NaiveDate;
 use finance_backend::{
     build_app_router,
     config::{AppConfig, AppEnv},
@@ -26,6 +25,7 @@ use finance_backend::{
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+use time::macros::date;
 use tower::ServiceExt;
 use validator::Validate;
 
@@ -89,28 +89,16 @@ fn config_rejects_invalid_port_and_zero_rate_limit() {
 fn wib_calendar_handles_leap_years_december_and_due_day_clamping() {
     // Leap February 2028
     let (start_leap, end_leap) = calendar_month_bounds(2028, 2).expect("2028-02");
-    assert_eq!(
-        start_leap,
-        NaiveDate::from_ymd_opt(2028, 2, 1).expect("date")
-    );
-    assert_eq!(
-        end_leap,
-        NaiveDate::from_ymd_opt(2028, 2, 29).expect("date")
-    );
+    assert_eq!(start_leap, date!(2028 - 02 - 01));
+    assert_eq!(end_leap, date!(2028 - 02 - 29));
 
     // Non-leap February 2026
     let (_, end_non_leap) = calendar_month_bounds(2026, 2).expect("2026-02");
-    assert_eq!(
-        end_non_leap,
-        NaiveDate::from_ymd_opt(2026, 2, 28).expect("date")
-    );
+    assert_eq!(end_non_leap, date!(2026 - 02 - 28));
 
     // December year boundary rollover
     let (_, end_dec) = calendar_month_bounds(2026, 12).expect("2026-12");
-    assert_eq!(
-        end_dec,
-        NaiveDate::from_ymd_opt(2026, 12, 31).expect("date")
-    );
+    assert_eq!(end_dec, date!(2026 - 12 - 31));
 
     // Invalid month rejected with InvalidCalendarPeriod
     let err = calendar_month_bounds(2026, 13).expect_err("month 13 invalid");
@@ -119,13 +107,12 @@ fn wib_calendar_handles_leap_years_december_and_due_day_clamping() {
 
     // Recurring bill due day 31 clamps cleanly to Feb 28 / Apr 30
     let feb_due = resolve_due_date_in_month(2026, 2, 31).expect("feb clamp");
-    assert_eq!(feb_due, NaiveDate::from_ymd_opt(2026, 2, 28).expect("date"));
+    assert_eq!(feb_due, date!(2026 - 02 - 28));
     let apr_due = resolve_due_date_in_month(2026, 4, 31).expect("apr clamp");
-    assert_eq!(apr_due, NaiveDate::from_ymd_opt(2026, 4, 30).expect("date"));
+    assert_eq!(apr_due, date!(2026 - 04 - 30));
 
     // Remaining days inclusive
-    let rem = remaining_days_in_current_month(NaiveDate::from_ymd_opt(2026, 10, 30).expect("date"))
-        .expect("remaining");
+    let rem = remaining_days_in_current_month(date!(2026 - 10 - 30));
     assert_eq!(rem, 2); // Oct 30 and Oct 31
 }
 

@@ -1,57 +1,65 @@
-//! Explicit timezone & standard calendar-month authority (`Asia/Jakarta` / WIB, UTC+7).
-//! Never rely on implicit OS container local time (`chrono::Local`) for financial boundaries.
+//! Explicit timezone & standard calendar-month authority (`Asia/Jakarta` / WIB, UTC+07:00).
+//! Uses the actively maintained `time` crate (replacing unmaintained `chrono`/`chrono-tz`).
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use chrono_tz::{Asia::Jakarta, Tz};
+use time::{macros::offset, Date, Month, OffsetDateTime, UtcOffset};
 
 use crate::pkg::error::{AppError, AppResult, ErrorReason};
 
-/// Returns the current timestamp explicitly anchored to `Asia/Jakarta` (WIB, UTC+7).
+/// Indonesia Western Standard Time (`Asia/Jakarta` / WIB) is fixed at UTC+07:00 year-round (no DST).
+pub const WIB_OFFSET: UtcOffset = offset!(+07:00);
+
+/// Returns the current timestamp explicitly anchored to `Asia/Jakarta` (WIB, UTC+07:00).
 #[must_use]
-pub fn now_wib() -> DateTime<Tz> {
-    Utc::now().with_timezone(&Jakarta)
+pub fn now_wib() -> OffsetDateTime {
+    OffsetDateTime::now_utc().to_offset(WIB_OFFSET)
 }
 
 /// Returns today's calendar date in `Asia/Jakarta` (WIB).
 #[must_use]
-pub fn today_wib() -> NaiveDate {
-    now_wib().date_naive()
+pub fn today_wib() -> Date {
+    now_wib().date()
+}
+
+/// Formats a `Date` into canonical ISO-8601 `YYYY-MM-DD`.
+#[must_use]
+pub fn format_iso_date(date: Date) -> String {
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
 }
 
 /// Computes the exact inclusive `(first_day, last_day)` for a standard calendar month (`1..=12`),
 /// handling 28/29-day February leap years accurately without panics.
-pub fn calendar_month_bounds(year: i32, month: u32) -> AppResult<(NaiveDate, NaiveDate)> {
-    if !(1970..=2100).contains(&year) || !(1..=12).contains(&month) {
+pub fn calendar_month_bounds(year: i32, month: u8) -> AppResult<(Date, Date)> {
+    if !(1970..=2100).contains(&year) {
         return Err(AppError::bad_request(
             ErrorReason::InvalidCalendarPeriod,
-            format!("Periode kalender {year}-{month:02} tidak valid"),
+            format!("Tahun kalender {year} berada di luar rentang yang didukung (1970..=2100)"),
         ));
     }
 
-    let first_day = NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(|| {
+    let month_enum = Month::try_from(month).map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            format!("Bulan kalender {month} tidak valid (gunakan 1..=12)"),
+        )
+    })?;
+
+    let first_day = Date::from_calendar_date(year, month_enum, 1).map_err(|_| {
         AppError::bad_request(
             ErrorReason::InvalidCalendarPeriod,
             "Tanggal awal bulan tidak valid",
         )
     })?;
 
-    let (next_year, next_month) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-
-    let next_month_first = NaiveDate::from_ymd_opt(next_year, next_month, 1).ok_or_else(|| {
+    let last_day_num = month_enum.length(year);
+    let last_day = Date::from_calendar_date(year, month_enum, last_day_num).map_err(|_| {
         AppError::bad_request(
             ErrorReason::InvalidCalendarPeriod,
-            "Batas akhir periode kalender tidak valid",
-        )
-    })?;
-
-    let last_day = next_month_first.pred_opt().ok_or_else(|| {
-        AppError::bad_request(
-            ErrorReason::InvalidCalendarPeriod,
-            "Gagal menghitung tanggal akhir bulan",
+            "Tanggal akhir bulan tidak valid",
         )
     })?;
 
@@ -60,7 +68,7 @@ pub fn calendar_month_bounds(year: i32, month: u32) -> AppResult<(NaiveDate, Nai
 
 /// Clamps a recurring bill's due day (`1..=31`) to a valid date in the target month
 /// (e.g., due day `31` becomes `2028-02-29` in a leap February and `2026-02-28` in a non-leap February).
-pub fn resolve_due_date_in_month(year: i32, month: u32, due_day: u32) -> AppResult<NaiveDate> {
+pub fn resolve_due_date_in_month(year: i32, month: u8, due_day: u8) -> AppResult<Date> {
     if !(1..=31).contains(&due_day) {
         return Err(AppError::bad_request(
             ErrorReason::InvalidCalendarPeriod,
@@ -71,7 +79,7 @@ pub fn resolve_due_date_in_month(year: i32, month: u32, due_day: u32) -> AppResu
     let (_, last_day) = calendar_month_bounds(year, month)?;
     let effective_day = due_day.min(last_day.day());
 
-    NaiveDate::from_ymd_opt(year, month, effective_day).ok_or_else(|| {
+    Date::from_calendar_date(year, last_day.month(), effective_day).map_err(|_| {
         AppError::bad_request(
             ErrorReason::InvalidCalendarPeriod,
             "Gagal menentukan tanggal jatuh tempo pada bulan terpilih",
@@ -80,12 +88,9 @@ pub fn resolve_due_date_in_month(year: i32, month: u32, due_day: u32) -> AppResu
 }
 
 /// Returns inclusive remaining days from `today` until the end of `today`'s calendar month (`>= 1`).
-pub fn remaining_days_in_current_month(today: NaiveDate) -> AppResult<u32> {
-    let (_, last_day) = calendar_month_bounds(today.year(), today.month())?;
-    let diff = last_day.signed_duration_since(today).num_days();
-    if diff < 0 {
-        return Ok(1);
-    }
-    let inclusive_days = u32::try_from(diff).unwrap_or(0).saturating_add(1);
-    Ok(inclusive_days.max(1))
+#[must_use]
+pub fn remaining_days_in_current_month(today: Date) -> u32 {
+    let last_day = today.month().length(today.year());
+    let inclusive = last_day.saturating_sub(today.day()).saturating_add(1);
+    u32::from(inclusive.max(1))
 }
