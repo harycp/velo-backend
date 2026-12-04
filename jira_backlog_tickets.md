@@ -66,7 +66,7 @@ flowchart LR
 
 | Key         | Judul Tiket                                                                    | Epic   | Prioritas | SP  | Blocked By   |   Status   |
 | :---------- | :----------------------------------------------------------------------------- | :----- | :-------: | :-: | :----------- | :--------: |
-| **FIN-101** | Bootstrap Cargo, Strict Lints, Config, Error/Response Contract & Boundary Test | EPIC-1 |    P0     |  3  | —            | `[ ] TODO` |
+| **FIN-101** | Bootstrap Cargo, Strict Lints, Config, Error/Response Contract & Boundary Test | EPIC-1 |    P0     |  3  | —            | `[X] TODO` |
 | **FIN-102** | Supabase PgPool (Supavisor-Safe), TxManager & Hybrid L1/L2 Upstash Cache       | EPIC-1 |    P0     |  3  | FIN-101      | `[ ] TODO` |
 | **FIN-103** | Migrasi Inti: Users, Sessions, Workspaces, RBAC & Seed Institusi/Merchant      | EPIC-1 |    P0     |  3  | FIN-102      | `[ ] TODO` |
 | **FIN-104** | Custom Auth Part 1: Register (+Auto Workspace), Login, Dual-Session & Logout   | EPIC-1 |    P0     |  5  | FIN-103      | `[ ] TODO` |

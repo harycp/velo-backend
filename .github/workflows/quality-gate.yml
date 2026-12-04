@@ -62,8 +62,8 @@ jobs:
 
       - name: 5. Architecture Boundaries, Tests & Coverage Gate (lcov)
         run: |
-          cargo llvm-cov --all-targets --ignore-filename-regex "src/bin/api\.rs" --lcov --output-path coverage/lcov.info --fail-under-lines 75
-          cargo llvm-cov report --ignore-filename-regex "src/bin/api\.rs" --summary-only
+          cargo llvm-cov --all-targets --ignore-filename-regex "src/bin/api\.rs" --lcov --output-path coverage/lcov.info
+          cargo llvm-cov report --ignore-filename-regex "src/bin/api\.rs" --summary-only --fail-under-lines 75
 
       - name: 6. Upload to SonarQube Cloud (Optional — Active only when SONAR_TOKEN is set)
         if: env.SONAR_TOKEN != ''

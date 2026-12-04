@@ -113,21 +113,12 @@ impl IntoResponse for AppError {
             StatusCode::from_u16(code_u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
         if let Some(ref src) = self.internal_source {
-            if http_status.is_server_error() {
-                tracing::error!(
-                    correlation_id = %correlation_id,
-                    status = ?self.reason,
-                    internal_error = %src,
-                    "Unhandled server error converted to safe client envelope"
-                );
-            } else {
-                tracing::warn!(
-                    correlation_id = %correlation_id,
-                    status = ?self.reason,
-                    internal_error = %src,
-                    "Client error carried internal diagnostic context"
-                );
-            }
+            tracing::error!(
+                correlation_id = %correlation_id,
+                status = ?self.reason,
+                internal_error = %src,
+                "Unhandled infrastructure error converted to safe client envelope"
+            );
         }
 
         let status_val = serde_json::to_value(self.reason)

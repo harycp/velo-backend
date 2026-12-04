@@ -50,81 +50,59 @@ impl fmt::Display for AppError {
 impl std::error::Error for AppError {}
 
 impl AppError {
-    #[must_use]
-    pub fn bad_request(reason: ErrorReason, message: impl Into<String>) -> Self {
+    fn of(code: ResponseCode, reason: ErrorReason, message: impl Into<String>) -> Self {
         Self {
-            code: ResponseCode::BadRequest,
+            code,
             reason,
             message: message.into(),
             details: None,
             internal_source: None,
         }
+    }
+
+    #[must_use]
+    pub fn bad_request(reason: ErrorReason, message: impl Into<String>) -> Self {
+        Self::of(ResponseCode::BadRequest, reason, message)
     }
 
     #[must_use]
     pub fn validation(details: Vec<FieldViolation>) -> Self {
-        Self {
-            code: ResponseCode::BadRequest,
-            reason: ErrorReason::ValidationError,
-            message: "Data input tidak valid, periksa kembali kolom yang ditandai".to_string(),
-            details: Some(details),
-            internal_source: None,
-        }
+        let mut err = Self::of(
+            ResponseCode::BadRequest,
+            ErrorReason::ValidationError,
+            "Data input tidak valid, periksa kembali kolom yang ditandai",
+        );
+        err.details = Some(details);
+        err
     }
 
     #[must_use]
     pub fn unauthorized(reason: ErrorReason, message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::Unauthorized,
-            reason,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(ResponseCode::Unauthorized, reason, message)
     }
 
     #[must_use]
     pub fn forbidden(reason: ErrorReason, message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::Forbidden,
-            reason,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(ResponseCode::Forbidden, reason, message)
     }
 
     #[must_use]
     pub fn not_found(reason: ErrorReason, message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::NotFound,
-            reason,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(ResponseCode::NotFound, reason, message)
     }
 
     #[must_use]
     pub fn conflict(reason: ErrorReason, message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::Conflict,
-            reason,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(ResponseCode::Conflict, reason, message)
     }
 
     #[must_use]
     pub fn payload_too_large(message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::PayloadTooLarge,
-            reason: ErrorReason::PayloadTooLarge,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(
+            ResponseCode::PayloadTooLarge,
+            ErrorReason::PayloadTooLarge,
+            message,
+        )
     }
 
     #[must_use]
@@ -133,46 +111,39 @@ impl AppError {
         message: impl Into<String>,
         details: Option<Vec<FieldViolation>>,
     ) -> Self {
-        Self {
-            code: ResponseCode::UnprocessableEntity,
-            reason,
-            message: message.into(),
-            details,
-            internal_source: None,
-        }
+        let mut err = Self::of(ResponseCode::UnprocessableEntity, reason, message);
+        err.details = details;
+        err
     }
 
     #[must_use]
     pub fn rate_limited(message: impl Into<String>) -> Self {
-        Self {
-            code: ResponseCode::TooManyRequests,
-            reason: ErrorReason::RateLimitExceeded,
-            message: message.into(),
-            details: None,
-            internal_source: None,
-        }
+        Self::of(
+            ResponseCode::TooManyRequests,
+            ErrorReason::RateLimitExceeded,
+            message,
+        )
     }
 
     #[must_use]
     pub fn service_unavailable(message: impl Into<String>, source_err: impl fmt::Display) -> Self {
-        Self {
-            code: ResponseCode::ServiceUnavailable,
-            reason: ErrorReason::ServiceUnavailable,
-            message: message.into(),
-            details: None,
-            internal_source: Some(source_err.to_string()),
-        }
+        let mut err = Self::of(
+            ResponseCode::ServiceUnavailable,
+            ErrorReason::ServiceUnavailable,
+            message,
+        );
+        err.internal_source = Some(source_err.to_string());
+        err
     }
 
     #[must_use]
     pub fn internal(source_err: impl fmt::Display) -> Self {
-        Self {
-            code: ResponseCode::InternalServerError,
-            reason: ErrorReason::InternalServerError,
-            message: "Terjadi kendala pada sistem internal, silakan coba beberapa saat lagi"
-                .to_string(),
-            details: None,
-            internal_source: Some(source_err.to_string()),
-        }
+        let mut err = Self::of(
+            ResponseCode::InternalServerError,
+            ErrorReason::InternalServerError,
+            "Terjadi kendala pada sistem internal, silakan coba beberapa saat lagi",
+        );
+        err.internal_source = Some(source_err.to_string());
+        err
     }
 }
