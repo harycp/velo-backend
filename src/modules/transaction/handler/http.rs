@@ -1,0 +1,107 @@
+//! Thin HTTP transport adapter for Core Ledger Transactions (`INCOME`, `EXPENSE`, `TRANSFER`, `BALANCE_ADJUSTMENT`).
+//! Zero SQL, zero Redis, zero business logic.
+
+use axum::{
+    extract::{Path, State},
+    http::HeaderMap,
+    routing::{get, post},
+    Router,
+};
+use uuid::Uuid;
+
+use crate::{
+    domain::transaction::{CreateTransactionRequest, Transaction, UpdateTransactionRequest},
+    modules::transaction::usecase::{TransactionStore, TransactionUsecase},
+    pkg::{
+        constants::HEADER_IDEMPOTENCY_KEY,
+        error::AppResult,
+        middleware::{
+            mount_workspace_routes, AuthGuardState, CorrelationId, WorkspaceCtx,
+            WorkspaceGuardState, WorkspaceMembershipResolver,
+        },
+        response::ApiResponse,
+        validator::ValidatedJson,
+    },
+};
+
+pub fn routes<R: TransactionStore, G: WorkspaceMembershipResolver>(
+    usecase: TransactionUsecase<R>,
+    auth_guard: AuthGuardState,
+    workspace_guard: WorkspaceGuardState<G>,
+) -> Router {
+    let router = Router::new()
+        .route("/api/v1/transactions", post(create_transaction::<R>))
+        .route(
+            "/api/v1/transactions/{transaction_id}",
+            get(get_transaction::<R>)
+                .patch(update_transaction::<R>)
+                .delete(delete_transaction::<R>),
+        );
+    mount_workspace_routes(router, usecase, auth_guard, workspace_guard)
+}
+
+async fn create_transaction<R: TransactionStore>(
+    corr_id: CorrelationId,
+    headers: HeaderMap,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<CreateTransactionRequest>,
+) -> AppResult<ApiResponse<Transaction>> {
+    let idempotency_key = headers
+        .get(HEADER_IDEMPOTENCY_KEY)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+    let created = usecase
+        .create_transaction(&ctx, req, idempotency_key)
+        .await?;
+    Ok(ApiResponse::created(
+        created,
+        "Transaksi berhasil dicatat",
+        corr_id.as_str(),
+    ))
+}
+
+async fn get_transaction<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Path(transaction_id): Path<Uuid>,
+    State(usecase): State<TransactionUsecase<R>>,
+) -> AppResult<ApiResponse<Transaction>> {
+    let tx = usecase.get_transaction(&ctx, transaction_id).await?;
+    Ok(ApiResponse::ok(
+        tx,
+        "Detail transaksi berhasil diambil",
+        corr_id.as_str(),
+    ))
+}
+
+async fn update_transaction<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Path(transaction_id): Path<Uuid>,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<UpdateTransactionRequest>,
+) -> AppResult<ApiResponse<Transaction>> {
+    let updated = usecase
+        .update_transaction(&ctx, transaction_id, req)
+        .await?;
+    Ok(ApiResponse::ok(
+        updated,
+        "Transaksi berhasil diperbarui dan saldo rekening telah disesuaikan",
+        corr_id.as_str(),
+    ))
+}
+
+async fn delete_transaction<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Path(transaction_id): Path<Uuid>,
+    State(usecase): State<TransactionUsecase<R>>,
+) -> AppResult<ApiResponse<serde_json::Value>> {
+    usecase.delete_transaction(&ctx, transaction_id).await?;
+    Ok(ApiResponse::ok(
+        serde_json::json!({ "deleted": true }),
+        "Transaksi berhasil dihapus dan saldo rekening telah dikembalikan",
+        corr_id.as_str(),
+    ))
+}
