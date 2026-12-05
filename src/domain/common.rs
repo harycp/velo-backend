@@ -6,6 +6,60 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use validator::Validate;
 
+/// Canonical ISO-8601 `YYYY-MM-DD` serde adapter for `time::Date` (and `Option<Date>`),
+/// ensuring JSON payloads always exchange human-readable date strings instead of `[year, ordinal]` tuples.
+pub mod iso_date {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use time::{format_description::FormatItem, macros::format_description, Date};
+
+    const ISO_DATE_FMT: &[FormatItem<'_>] = format_description!("[year]-[month]-[day]");
+
+    pub fn serialize<S>(date: &Date, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let formatted = date
+            .format(ISO_DATE_FMT)
+            .map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&formatted)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Date, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Date::parse(&raw, ISO_DATE_FMT).map_err(serde::de::Error::custom)
+    }
+
+    pub mod option {
+        use super::{Date, ISO_DATE_FMT};
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        pub fn serialize<S>(date: &Option<Date>, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            match date {
+                Some(d) => {
+                    let formatted = d.format(ISO_DATE_FMT).map_err(serde::ser::Error::custom)?;
+                    serializer.serialize_some(&formatted)
+                }
+                None => serializer.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Date>, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            let opt = Option::<String>::deserialize(deserializer)?;
+            opt.map(|raw| Date::parse(&raw, ISO_DATE_FMT).map_err(serde::de::Error::custom))
+                .transpose()
+        }
+    }
+}
+
 /// Canonical fixed-point monetary representation across the entire platform.
 /// Serialized as exact string in DTOs via `rust_decimal::serde::str` to preserve precision in JS clients.
 pub type Money = Decimal;

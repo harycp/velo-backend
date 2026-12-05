@@ -25,6 +25,10 @@ use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 use crate::{
     config::AppConfig,
     modules::{
+        account::{
+            handler::http::routes as account_routes, repository::PostgresAccountRepository,
+            usecase::AccountUsecase,
+        },
         auth::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
@@ -145,6 +149,9 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         cache: infra.cache,
     };
 
+    let account_repo = PostgresAccountRepository::new(infra.db_pool);
+    let account_usecase = AccountUsecase::new(account_repo);
+
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
     let allowed_origins = cfg
@@ -183,9 +190,10 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         .merge(auth_routes(auth_usecase, auth_guard.clone()))
         .merge(workspace_routes(
             workspace_usecase,
-            auth_guard,
-            workspace_guard,
+            auth_guard.clone(),
+            workspace_guard.clone(),
         ))
+        .merge(account_routes(account_usecase, auth_guard, workspace_guard))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
