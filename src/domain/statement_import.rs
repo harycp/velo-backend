@@ -320,3 +320,85 @@ pub struct ImportStagingRow {
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
 }
+
+/// Lightweight projection of an existing workspace ledger transaction used by the smart pairing
+/// engine (`FIN-305`) to detect cross-bank self-transfers and e-wallet transit bridges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExistingTransactionCandidate {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub institution_code: String,
+    pub account_number_clean: Option<String>,
+    pub account_holder_name: Option<String>,
+    pub tx_type: TransactionType,
+    pub transaction_date: Date,
+    pub posted_date: Option<Date>,
+    pub amount: Decimal,
+    pub description: String,
+    pub raw_bank_description: Option<String>,
+}
+
+/// Proposal surfaced when an uploaded statement belongs to a bank account not yet registered
+/// in the workspace; approved automatically during commit (`FIN-306`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedAutoAccount {
+    pub institution_code: String,
+    pub proposed_name: String,
+    pub account_number_clean: Option<String>,
+    pub holder_name: Option<String>,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub opening_balance: Decimal,
+    #[serde(with = "iso_date")]
+    pub opening_balance_date: Date,
+}
+
+/// High-level breakdown counters displayed at the top of the Staging Workbench UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadStatementSummary {
+    pub total_rows: usize,
+    pub new_entry_count: usize,
+    pub exact_duplicate_count: usize,
+    pub cross_bank_transfer_count: usize,
+    pub transit_bridge_count: usize,
+    pub adaptive_cash_or_topup_count: usize,
+    pub refund_candidate_count: usize,
+    pub fee_attached_count: usize,
+    pub needs_review_count: usize,
+}
+
+impl UploadStatementSummary {
+    #[must_use]
+    pub fn from_rows(rows: &[ImportStagingRow]) -> Self {
+        let mut s = Self {
+            total_rows: rows.len(),
+            ..Self::default()
+        };
+        for row in rows {
+            match row.match_kind {
+                StagingMatchKind::NewEntry => s.new_entry_count += 1,
+                StagingMatchKind::ExactDuplicate => s.exact_duplicate_count += 1,
+                StagingMatchKind::CrossBankSelfTransfer => s.cross_bank_transfer_count += 1,
+                StagingMatchKind::TransitBridgeTransfer => s.transit_bridge_count += 1,
+                StagingMatchKind::AdaptiveCashOrTopup => s.adaptive_cash_or_topup_count += 1,
+                StagingMatchKind::RefundCandidate => s.refund_candidate_count += 1,
+                StagingMatchKind::FeeAttached => s.fee_attached_count += 1,
+            }
+            if row.needs_review {
+                s.needs_review_count += 1;
+            }
+        }
+        s
+    }
+}
+
+/// Response payload returned after Zero-Retention upload, verification, and smart staging.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadStatementResponse {
+    pub batch: ImportBatch,
+    pub proposed_account: Option<ProposedAutoAccount>,
+    pub summary: UploadStatementSummary,
+    pub rows: Vec<ImportStagingRow>,
+}

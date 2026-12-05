@@ -1,6 +1,10 @@
+use std::{collections::BTreeMap, sync::Arc};
+
 use lopdf::{
     content::{Content, Operation},
-    dictionary, Document, Object, Stream,
+    dictionary,
+    encryption::crypt_filters::{Aes128CryptFilter, CryptFilter},
+    Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream,
 };
 use time::{Date, Month};
 
@@ -27,8 +31,7 @@ pub fn text_at(ops: &mut Vec<Operation>, x: f32, y: f32, text: &str) {
     ops.push(Operation::new("ET", vec![]));
 }
 
-/// Serialize one or more pages of positioned text spans into an in-memory PDF byte vector.
-pub fn build_pdf_from_pages(pages_spans: Vec<Vec<(f32, f32, &str)>>) -> Vec<u8> {
+fn build_doc_from_pages(pages_spans: Vec<Vec<(f32, f32, &str)>>) -> Document {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let font_id = doc.add_object(dictionary! {
@@ -74,9 +77,48 @@ pub fn build_pdf_from_pages(pages_spans: Vec<Vec<(f32, f32, &str)>>) -> Vec<u8> 
         "Pages" => pages_id,
     });
     doc.trailer.set("Root", catalog_id);
+    doc.trailer.set(
+        "ID",
+        vec![
+            Object::string_literal("0123456789abcdef"),
+            Object::string_literal("fedcba9876543210"),
+        ],
+    );
     doc.compress();
+    doc
+}
 
+/// Serialize one or more pages of positioned text spans into an in-memory PDF byte vector.
+pub fn build_pdf_from_pages(pages_spans: Vec<Vec<(f32, f32, &str)>>) -> Vec<u8> {
+    let mut doc = build_doc_from_pages(pages_spans);
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).expect("save synthetic pdf");
+    bytes
+}
+
+/// Serialize positioned text spans into an AES-128 password-protected PDF strictly in RAM.
+pub fn build_encrypted_pdf_from_pages(
+    pages_spans: Vec<Vec<(f32, f32, &str)>>,
+    user_password: &str,
+) -> Vec<u8> {
+    let mut doc = build_doc_from_pages(pages_spans);
+    let permissions = Permissions::PRINTABLE | Permissions::COPYABLE;
+    let crypt_filter: Arc<dyn CryptFilter> = Arc::new(Aes128CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V4 {
+        document: &doc,
+        encrypt_metadata: true,
+        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), crypt_filter)]),
+        stream_filter: b"StdCF".to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: "mandiri-owner-secret",
+        user_password,
+        permissions,
+    })
+    .expect("build AES-128 encryption state");
+    doc.encrypt(&state).expect("encrypt synthetic pdf");
+
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)
+        .expect("save encrypted synthetic pdf");
     bytes
 }

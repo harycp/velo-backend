@@ -13,6 +13,8 @@ pub mod bca_pdf;
 pub mod checksum;
 pub mod common;
 pub mod fingerprint;
+pub mod jago_pdf;
+pub mod mandiri_pdf;
 pub mod pdf_extractor;
 pub mod seabank_pdf;
 
@@ -65,6 +67,8 @@ impl StatementParserRegistry {
             Box::new(seabank_pdf::SeaBankPdfParser),
             Box::new(bca_pdf::BcaPdfParser),
             Box::new(bca_csv::BcaCsvParser),
+            Box::new(mandiri_pdf::MandiriPdfParser),
+            Box::new(jago_pdf::JagoPdfParser),
         ])
     }
 
