@@ -20,6 +20,15 @@ use velo_backend::{
             spawn_expired_import_cleanup_job, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS,
         },
     },
+    pkg::{
+        constants::DEFAULT_MARKET_SYNC_INTERVAL_SECS,
+        market_data::{
+            sync_worker::{
+                spawn_market_price_sync_job, MarketPriceSyncService, PostgresMarketTickerStore,
+            },
+            PublicMarketPriceFetcher,
+        },
+    },
     AppInfra,
 };
 
@@ -87,6 +96,12 @@ async fn main() -> ExitCode {
     let cleanup_handle =
         spawn_expired_import_cleanup_job(cleanup_repo, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS);
 
+    let market_sync_handle = PublicMarketPriceFetcher::new_default().map(|fetcher| {
+        let ticker_store = PostgresMarketTickerStore::new(infra.db_pool.clone());
+        let sync_service = MarketPriceSyncService::new(ticker_store, fetcher, infra.cache.clone());
+        spawn_market_price_sync_job(sync_service, DEFAULT_MARKET_SYNC_INTERVAL_SECS)
+    });
+
     let app = build_app_router_with_infra(&cfg, infra);
     let server = axum::serve(
         listener,
@@ -96,11 +111,17 @@ async fn main() -> ExitCode {
 
     if let Err(err) = server.await {
         cleanup_handle.abort();
+        if let Some(handle) = market_sync_handle {
+            handle.abort();
+        }
         tracing::error!(error = %err, "HTTP server terminated with fatal error");
         return ExitCode::FAILURE;
     }
 
     cleanup_handle.abort();
+    if let Some(handle) = market_sync_handle {
+        handle.abort();
+    }
 
     tracing::info!("Finance Backend shut down cleanly");
     ExitCode::SUCCESS

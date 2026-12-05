@@ -103,3 +103,24 @@ pub const BUDGET_PACING_TOLERANCE_BPS: i64 = 1000;
 
 /// Maximum calendar months projected forward for savings goal completion date estimates (100 years).
 pub const GOAL_MAX_PROJECTION_MONTHS: u32 = 1200;
+
+/// Upcoming recurring bill "Due Soon" warning window in calendar days (WIB).
+pub const BILL_DUE_SOON_DAYS: i64 = 7;
+
+/// Historical lookback window in days for shadow subscription & price-hike detection (~6 months).
+pub const SHADOW_SUBSCRIPTION_LOOKBACK_DAYS: i64 = 185;
+
+/// Single shared L1/L2 JSON snapshot cache key for all public market ticker prices (1 Redis key total).
+pub const CACHE_KEY_MARKET_PRICES_SNAPSHOT: &str = "market:prices:snapshot";
+
+/// TTL for cached market price snapshot (45 minutes — outlives the 30-minute refresh cycle).
+pub const MARKET_PRICES_CACHE_TTL_SECS: u64 = 45 * 60;
+
+/// Background market price sync worker cadence (30 minutes).
+pub const DEFAULT_MARKET_SYNC_INTERVAL_SECS: u64 = 30 * 60;
+
+/// Public market data API base endpoints ($0 free public APIs).
+pub const YAHOO_FINANCE_CHART_BASE_URL: &str = "https://query1.finance.yahoo.com/v8/finance/chart";
+pub const COINGECKO_SIMPLE_PRICE_URL: &str = "https://api.coingecko.com/api/v3/simple/price";
+pub const CANONICAL_FX_USDIDR_SYMBOL: &str = "FX:USDIDR";
+pub const CANONICAL_GOLD_GRAM_IDR_SYMBOL: &str = "METAL:XAU_GRAM_IDR";

@@ -35,6 +35,10 @@ use crate::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
         },
+        bill::{
+            handler::http::routes as bill_routes, repository::PostgresBillRepository,
+            usecase::BillUsecase,
+        },
         budget::{
             handler::http::routes as budget_routes, repository::PostgresBudgetRepository,
             usecase::BudgetUsecase,
@@ -46,6 +50,10 @@ use crate::{
         goal::{
             handler::http::routes as goal_routes, repository::PostgresGoalRepository,
             usecase::GoalUsecase,
+        },
+        investment::{
+            handler::http::routes as investment_routes, repository::PostgresInvestmentRepository,
+            usecase::InvestmentUsecase,
         },
         statement_import::{
             handler::http::routes as statement_import_routes, ports::HybridCacheLockProvider,
@@ -184,7 +192,7 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
 
     let import_repo =
         PostgresStatementImportRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
-    let import_locks = HybridCacheLockProvider::new(infra.cache);
+    let import_locks = HybridCacheLockProvider::new(infra.cache.clone());
     let import_usecase = StatementImportUsecase::new(
         import_repo,
         import_locks,
@@ -195,8 +203,14 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         PostgresBudgetRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let budget_usecase = BudgetUsecase::new(budget_repo);
 
-    let goal_repo = PostgresGoalRepository::new(infra.db_pool, infra.tx_manager);
+    let goal_repo = PostgresGoalRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let goal_usecase = GoalUsecase::new(goal_repo);
+
+    let bill_repo = PostgresBillRepository::new(infra.db_pool.clone());
+    let bill_usecase = BillUsecase::new(bill_repo);
+
+    let investment_repo = PostgresInvestmentRepository::new(infra.db_pool, infra.tx_manager);
+    let investment_usecase = InvestmentUsecase::new(investment_repo, infra.cache);
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -264,7 +278,21 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
             auth_guard.clone(),
             workspace_guard.clone(),
         ))
-        .merge(goal_routes(goal_usecase, auth_guard, workspace_guard))
+        .merge(goal_routes(
+            goal_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(bill_routes(
+            bill_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(investment_routes(
+            investment_usecase,
+            auth_guard,
+            workspace_guard,
+        ))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(

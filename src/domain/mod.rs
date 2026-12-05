@@ -1,9 +1,11 @@
 pub mod account;
 pub mod auth;
+pub mod bill;
 pub mod budget;
 pub mod category;
 pub mod common;
 pub mod goal;
+pub mod investment;
 pub mod statement_import;
 pub mod system;
 pub mod transaction;

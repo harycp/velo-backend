@@ -3,6 +3,7 @@ pub mod constants;
 pub mod database;
 pub mod error;
 pub mod mailer;
+pub mod market_data;
 pub mod middleware;
 pub mod parser;
 pub mod response;
