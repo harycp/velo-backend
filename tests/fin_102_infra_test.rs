@@ -508,9 +508,18 @@ async fn live_postgres_migrations_tx_manager_rollback_and_readiness() {
 
     let infra = AppInfra::connect(&cfg).await.expect("AppInfra::connect");
     let test_user_id = Uuid::now_v7();
+    let test_email = format!("fin102-{}@example.test", test_user_id);
     let rollback_key = format!("rb-{}", Uuid::now_v7());
     let drop_key = format!("drop-{}", Uuid::now_v7());
     let commit_key = format!("ok-{}", Uuid::now_v7());
+
+    // Seed parent user row to satisfy fk_idempotency_keys_user (added in FIN-103 migration 0002)
+    sqlx::query("INSERT INTO users (id, email, full_name) VALUES ($1, $2, 'FIN-102 Test User')")
+        .bind(test_user_id)
+        .bind(&test_email)
+        .execute(&infra.db_pool)
+        .await
+        .expect("insert parent test user");
 
     // 2. Explicit TxManager rollback leaves 0 rows in idempotency_keys
     let mut tx1 = infra.tx_manager.begin().await.expect("begin tx1");
@@ -580,7 +589,7 @@ async fn live_postgres_migrations_tx_manager_rollback_and_readiness() {
     .expect("count committed");
     assert_eq!(committed_count, 1);
 
-    let _ = sqlx::query("DELETE FROM idempotency_keys WHERE user_id = $1")
+    let _ = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(test_user_id)
         .execute(&infra.db_pool)
         .await;
