@@ -92,6 +92,9 @@ impl<R: TransactionStore> TransactionUsecase<R> {
             workspace_id: ctx.workspace_id,
             created_by: ctx.user_id,
             source_type: TransactionSource::Manual,
+            is_split: false,
+            is_reimbursable: req.is_reimbursable.unwrap_or(false),
+            refund_of_transaction_id: None,
             data: TransactionMutationData {
                 tx_type: req.tx_type,
                 status,

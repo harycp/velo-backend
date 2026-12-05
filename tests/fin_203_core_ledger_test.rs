@@ -26,13 +26,15 @@ use finance_backend::{
     domain::{
         category::CategoryKind,
         common::WorkspaceRole,
-        transaction::{AdjustmentDirection, Transaction, TransactionStatus, TransactionType},
+        transaction::{
+            AdjustmentDirection, Transaction, TransactionSplit, TransactionStatus, TransactionType,
+        },
     },
     modules::transaction::{
         handler::http::routes as transaction_routes,
         ports::{
-            BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewTransactionRecord,
-            TransactionMutationData, TransactionStore,
+            BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewSplitItemRecord,
+            NewTransactionRecord, TransactionMutationData, TransactionStore,
         },
         usecase::{
             balance_calculator::{
@@ -289,11 +291,11 @@ impl TransactionStore for MockLedgerStore {
             notes: d.notes,
             payment_method: d.payment_method,
             needs_category_review: false,
-            is_split: false,
+            is_split: record.is_split,
             is_micro_interest: false,
-            is_reimbursable: false,
+            is_reimbursable: record.is_reimbursable,
             reimbursed_amount: Decimal::ZERO,
-            refund_of_transaction_id: None,
+            refund_of_transaction_id: record.refund_of_transaction_id,
             source_type: record.source_type,
             deleted_at: None,
             created_at: now,
@@ -366,6 +368,41 @@ impl TransactionStore for MockLedgerStore {
             tx.deleted_at = Some(OffsetDateTime::now_utc());
         }
         Ok(())
+    }
+
+    async fn sum_linked_refunds(
+        &self,
+        _workspace_id: Uuid,
+        _original_tx_id: Uuid,
+    ) -> AppResult<Decimal> {
+        Ok(Decimal::ZERO)
+    }
+
+    async fn create_split_transaction_atomic(
+        &self,
+        _record: NewTransactionRecord,
+        _splits: Vec<NewSplitItemRecord>,
+        _plan: BalanceMutationPlan,
+    ) -> AppResult<(Transaction, Vec<TransactionSplit>)> {
+        Err(AppError::internal("not used in FIN-203 suite"))
+    }
+
+    async fn list_splits_for_transaction(
+        &self,
+        _workspace_id: Uuid,
+        _transaction_id: Uuid,
+    ) -> AppResult<Vec<TransactionSplit>> {
+        Ok(Vec::new())
+    }
+
+    async fn settle_reimbursement_atomic(
+        &self,
+        _original_tx_id: Uuid,
+        _settlement_record: NewTransactionRecord,
+        _settlement_amount: Decimal,
+        _plan: BalanceMutationPlan,
+    ) -> AppResult<(Transaction, Transaction)> {
+        Err(AppError::internal("not used in FIN-203 suite"))
     }
 }
 

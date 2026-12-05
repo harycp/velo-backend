@@ -10,7 +10,11 @@ use axum::{
 use uuid::Uuid;
 
 use crate::{
-    domain::transaction::{CreateTransactionRequest, Transaction, UpdateTransactionRequest},
+    domain::transaction::{
+        CreateRefundRequest, CreateSplitTransactionRequest, CreateTransactionRequest,
+        ReimbursementSettlementResponse, SettleReimbursementRequest, SplitTransactionResponse,
+        Transaction, TransactionSplit, UpdateTransactionRequest,
+    },
     modules::transaction::usecase::{TransactionStore, TransactionUsecase},
     pkg::{
         constants::HEADER_IDEMPOTENCY_KEY,
@@ -31,11 +35,24 @@ pub fn routes<R: TransactionStore, G: WorkspaceMembershipResolver>(
 ) -> Router {
     let router = Router::new()
         .route("/api/v1/transactions", post(create_transaction::<R>))
+        .route("/api/v1/transactions/refund", post(create_refund::<R>))
+        .route(
+            "/api/v1/transactions/split",
+            post(create_split_transaction::<R>),
+        )
         .route(
             "/api/v1/transactions/{transaction_id}",
             get(get_transaction::<R>)
                 .patch(update_transaction::<R>)
                 .delete(delete_transaction::<R>),
+        )
+        .route(
+            "/api/v1/transactions/{transaction_id}/splits",
+            get(list_transaction_splits::<R>),
+        )
+        .route(
+            "/api/v1/transactions/{transaction_id}/settle-reimbursement",
+            post(settle_reimbursement::<R>),
         );
     mount_workspace_routes(router, usecase, auth_guard, workspace_guard)
 }
@@ -102,6 +119,67 @@ async fn delete_transaction<R: TransactionStore>(
     Ok(ApiResponse::ok(
         serde_json::json!({ "deleted": true }),
         "Transaksi berhasil dihapus dan saldo rekening telah dikembalikan",
+        corr_id.as_str(),
+    ))
+}
+
+async fn create_refund<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<CreateRefundRequest>,
+) -> AppResult<ApiResponse<Transaction>> {
+    let refund = usecase.create_refund(&ctx, req).await?;
+    Ok(ApiResponse::created(
+        refund,
+        "Transaksi refund (Contra-Expense) berhasil dicatat",
+        corr_id.as_str(),
+    ))
+}
+
+async fn create_split_transaction<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<CreateSplitTransactionRequest>,
+) -> AppResult<ApiResponse<SplitTransactionResponse>> {
+    let split = usecase.create_split_transaction(&ctx, req).await?;
+    Ok(ApiResponse::created(
+        split,
+        "Transaksi split berhasil dicatat secara atomik",
+        corr_id.as_str(),
+    ))
+}
+
+async fn list_transaction_splits<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Path(transaction_id): Path<Uuid>,
+    State(usecase): State<TransactionUsecase<R>>,
+) -> AppResult<ApiResponse<Vec<TransactionSplit>>> {
+    let splits = usecase
+        .list_transaction_splits(&ctx, transaction_id)
+        .await?;
+    Ok(ApiResponse::ok(
+        splits,
+        "Rincian split transaksi berhasil diambil",
+        corr_id.as_str(),
+    ))
+}
+
+async fn settle_reimbursement<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Path(transaction_id): Path<Uuid>,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<SettleReimbursementRequest>,
+) -> AppResult<ApiResponse<ReimbursementSettlementResponse>> {
+    let settled = usecase
+        .settle_reimbursement(&ctx, transaction_id, req)
+        .await?;
+    Ok(ApiResponse::created(
+        settled,
+        "Pelunasan talangan berhasil dicatat tanpa memalsukan pemasukan",
         corr_id.as_str(),
     ))
 }

@@ -11,7 +11,8 @@ use crate::{
     domain::{
         category::CategoryKind,
         transaction::{
-            AdjustmentDirection, Transaction, TransactionSource, TransactionStatus, TransactionType,
+            AdjustmentDirection, Transaction, TransactionSource, TransactionSplit,
+            TransactionStatus, TransactionType,
         },
     },
     pkg::error::AppResult,
@@ -67,7 +68,19 @@ pub struct NewTransactionRecord {
     pub workspace_id: Uuid,
     pub created_by: Uuid,
     pub source_type: TransactionSource,
+    pub is_split: bool,
+    pub is_reimbursable: bool,
+    pub refund_of_transaction_id: Option<Uuid>,
     pub data: TransactionMutationData,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSplitItemRecord {
+    pub id: Uuid,
+    pub category_id: Uuid,
+    pub amount: Decimal,
+    pub notes: Option<String>,
+    pub is_reimbursable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -116,4 +129,36 @@ pub trait TransactionStore: Send + Sync + Clone + 'static {
         transaction_id: Uuid,
         plan: BalanceMutationPlan,
     ) -> impl Future<Output = AppResult<()>> + Send;
+
+    /// Returns cumulative active `REFUND` amount already linked to `original_tx_id`.
+    fn sum_linked_refunds(
+        &self,
+        workspace_id: Uuid,
+        original_tx_id: Uuid,
+    ) -> impl Future<Output = AppResult<Decimal>> + Send;
+
+    /// Atomically locks target account (`FOR UPDATE`), applies balance delta, inserts the parent
+    /// split transaction, and bulk-inserts all child `transaction_splits` rows.
+    fn create_split_transaction_atomic(
+        &self,
+        record: NewTransactionRecord,
+        splits: Vec<NewSplitItemRecord>,
+        plan: BalanceMutationPlan,
+    ) -> impl Future<Output = AppResult<(Transaction, Vec<TransactionSplit>)>> + Send;
+
+    fn list_splits_for_transaction(
+        &self,
+        workspace_id: Uuid,
+        transaction_id: Uuid,
+    ) -> impl Future<Output = AppResult<Vec<TransactionSplit>>> + Send;
+
+    /// Atomically locks receiving account (`FOR UPDATE`), credits `settlement_amount`, records a
+    /// Contra-Expense `REFUND` settlement transaction, and increments `reimbursed_amount` on `original_tx_id`.
+    fn settle_reimbursement_atomic(
+        &self,
+        original_tx_id: Uuid,
+        settlement_record: NewTransactionRecord,
+        settlement_amount: Decimal,
+        plan: BalanceMutationPlan,
+    ) -> impl Future<Output = AppResult<(Transaction, Transaction)>> + Send;
 }

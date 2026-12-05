@@ -1,6 +1,9 @@
 pub mod balance_calculator;
+mod create_split;
 mod create_transaction;
 mod delete_transaction;
+mod link_refund;
+mod settle_reimbursement;
 mod update_transaction;
 
 use rust_decimal::Decimal;
@@ -10,7 +13,12 @@ pub use crate::modules::transaction::ports::TransactionStore;
 use crate::{
     domain::{
         category::CategoryKind,
-        transaction::{AdjustmentDirection, TransactionType},
+        common::WorkspaceAuthCtx,
+        transaction::{AdjustmentDirection, TransactionSource, TransactionStatus, TransactionType},
+    },
+    modules::transaction::{
+        ports::{BalanceMutationPlan, NewTransactionRecord, TransactionMutationData},
+        usecase::balance_calculator::{plan_create, BalanceSpec},
     },
     pkg::error::{AppError, AppResult, ErrorReason},
 };
@@ -39,6 +47,43 @@ impl<R: TransactionStore> TransactionUsecase<R> {
 
     pub(crate) fn trim_optional(raw: Option<String>) -> Option<String> {
         raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn plan_single_account_create(
+        tx_type: TransactionType,
+        status: TransactionStatus,
+        account_id: Uuid,
+        amount: Decimal,
+    ) -> BalanceMutationPlan {
+        let spec = BalanceSpec {
+            tx_type,
+            status,
+            account_id,
+            destination_account_id: None,
+            amount,
+            fee_amount: Decimal::ZERO,
+            adjustment_direction: None,
+        };
+        plan_create(&spec)
+    }
+
+    pub(crate) fn new_manual_record(
+        ctx: &WorkspaceAuthCtx,
+        is_split: bool,
+        is_reimbursable: bool,
+        refund_of_transaction_id: Option<Uuid>,
+        data: TransactionMutationData,
+    ) -> NewTransactionRecord {
+        NewTransactionRecord {
+            id: Uuid::now_v7(),
+            workspace_id: ctx.workspace_id,
+            created_by: ctx.user_id,
+            source_type: TransactionSource::Manual,
+            is_split,
+            is_reimbursable,
+            refund_of_transaction_id,
+            data,
+        }
     }
 
     pub(crate) async fn validate_ledger_fields(

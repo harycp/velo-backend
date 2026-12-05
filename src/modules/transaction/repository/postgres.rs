@@ -11,12 +11,13 @@ use crate::{
     domain::{
         category::CategoryKind,
         transaction::{
-            AdjustmentDirection, Transaction, TransactionSource, TransactionStatus, TransactionType,
+            AdjustmentDirection, Transaction, TransactionSource, TransactionSplit,
+            TransactionStatus, TransactionType,
         },
     },
     modules::transaction::ports::{
-        AccountDelta, BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewTransactionRecord,
-        TransactionMutationData, TransactionStore,
+        AccountDelta, BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewSplitItemRecord,
+        NewTransactionRecord, TransactionMutationData, TransactionStore,
     },
     pkg::{
         database::{map_sqlx_error, TxManager},
@@ -91,6 +92,78 @@ struct IdempotencyRow {
     request_hash: String,
     status: String,
     response_body: Option<serde_json::Value>,
+}
+
+#[derive(FromRow)]
+struct SplitRow {
+    id: Uuid,
+    workspace_id: Uuid,
+    transaction_id: Uuid,
+    category_id: Uuid,
+    amount: Decimal,
+    notes: Option<String>,
+    is_reimbursable: bool,
+    created_at: OffsetDateTime,
+}
+
+fn map_split_row(row: SplitRow) -> TransactionSplit {
+    TransactionSplit {
+        id: row.id,
+        workspace_id: row.workspace_id,
+        transaction_id: row.transaction_id,
+        category_id: row.category_id,
+        amount: row.amount,
+        notes: row.notes,
+        is_reimbursable: row.is_reimbursable,
+        created_at: row.created_at,
+    }
+}
+
+async fn insert_transaction_row(
+    conn: &mut PgConnection,
+    record: &NewTransactionRecord,
+) -> AppResult<Transaction> {
+    let d = &record.data;
+    let insert_sql = format!(
+        "INSERT INTO transactions ( \
+            id, workspace_id, created_by, tx_type, status, transaction_date, posted_date, \
+            account_id, destination_account_id, category_id, amount, adjustment_direction, \
+            fee_amount, fee_category_id, description, notes, payment_method, \
+            is_split, is_reimbursable, refund_of_transaction_id, source_type \
+         ) VALUES ( \
+            $1, $2, $3, $4, $5, $6, $7, \
+            $8, $9, $10, $11, $12, \
+            $13, $14, $15, $16, $17, \
+            $18, $19, $20, $21 \
+         ) RETURNING {TX_SELECT_COLS}"
+    );
+    let row = sqlx::query_as::<_, TransactionRow>(&insert_sql)
+        .bind(record.id)
+        .bind(record.workspace_id)
+        .bind(record.created_by)
+        .bind(d.tx_type.as_str())
+        .bind(d.status.as_str())
+        .bind(d.transaction_date)
+        .bind(d.posted_date)
+        .bind(d.account_id)
+        .bind(d.destination_account_id)
+        .bind(d.category_id)
+        .bind(d.amount)
+        .bind(d.adjustment_direction.map(AdjustmentDirection::as_str))
+        .bind(d.fee_amount)
+        .bind(d.fee_category_id)
+        .bind(&d.description)
+        .bind(&d.notes)
+        .bind(&d.payment_method)
+        .bind(record.is_split)
+        .bind(record.is_reimbursable)
+        .bind(record.refund_of_transaction_id)
+        .bind(record.source_type.as_str())
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(map_sqlx_error)?;
+
+    map_transaction_row(row)
 }
 
 fn map_transaction_row(row: TransactionRow) -> AppResult<Transaction> {
@@ -337,42 +410,7 @@ impl TransactionStore for PostgresTransactionRepository {
         .await?;
         apply_balance_deltas(tx.conn(), record.workspace_id, &plan.deltas).await?;
 
-        let d = &record.data;
-        let insert_sql = format!(
-            "INSERT INTO transactions ( \
-                id, workspace_id, created_by, tx_type, status, transaction_date, posted_date, \
-                account_id, destination_account_id, category_id, amount, adjustment_direction, \
-                fee_amount, fee_category_id, description, notes, payment_method, source_type \
-             ) VALUES ( \
-                $1, $2, $3, $4, $5, $6, $7, \
-                $8, $9, $10, $11, $12, \
-                $13, $14, $15, $16, $17, $18 \
-             ) RETURNING {TX_SELECT_COLS}"
-        );
-        let row = sqlx::query_as::<_, TransactionRow>(&insert_sql)
-            .bind(record.id)
-            .bind(record.workspace_id)
-            .bind(record.created_by)
-            .bind(d.tx_type.as_str())
-            .bind(d.status.as_str())
-            .bind(d.transaction_date)
-            .bind(d.posted_date)
-            .bind(d.account_id)
-            .bind(d.destination_account_id)
-            .bind(d.category_id)
-            .bind(d.amount)
-            .bind(d.adjustment_direction.map(AdjustmentDirection::as_str))
-            .bind(d.fee_amount)
-            .bind(d.fee_category_id)
-            .bind(&d.description)
-            .bind(&d.notes)
-            .bind(&d.payment_method)
-            .bind(record.source_type.as_str())
-            .fetch_one(tx.conn())
-            .await
-            .map_err(map_sqlx_error)?;
-
-        let created = map_transaction_row(row)?;
+        let created = insert_transaction_row(tx.conn(), &record).await?;
 
         if let Some(ref idem) = idempotency {
             let body_json = serde_json::to_value(&created).map_err(|err| {
@@ -486,5 +524,149 @@ impl TransactionStore for PostgresTransactionRepository {
         apply_balance_deltas(tx.conn(), workspace_id, &plan.deltas).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    async fn sum_linked_refunds(
+        &self,
+        workspace_id: Uuid,
+        original_tx_id: Uuid,
+    ) -> AppResult<Decimal> {
+        let total: Decimal = sqlx::query_scalar(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)
+            FROM transactions
+            WHERE workspace_id = $1
+              AND refund_of_transaction_id = $2
+              AND tx_type = 'REFUND'
+              AND deleted_at IS NULL
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(original_tx_id)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(total)
+    }
+
+    async fn create_split_transaction_atomic(
+        &self,
+        record: NewTransactionRecord,
+        splits: Vec<NewSplitItemRecord>,
+        plan: BalanceMutationPlan,
+    ) -> AppResult<(Transaction, Vec<TransactionSplit>)> {
+        let mut tx = self.tx_manager.begin().await?;
+
+        lock_accounts_in_sorted_order(
+            tx.conn(),
+            record.workspace_id,
+            &plan.lock_account_ids_sorted,
+        )
+        .await?;
+        apply_balance_deltas(tx.conn(), record.workspace_id, &plan.deltas).await?;
+
+        let parent = insert_transaction_row(tx.conn(), &record).await?;
+
+        let count = splits.len();
+        let mut ids = Vec::with_capacity(count);
+        let mut cat_ids = Vec::with_capacity(count);
+        let mut amounts = Vec::with_capacity(count);
+        let mut notes: Vec<Option<String>> = Vec::with_capacity(count);
+        let mut reimb_flags = Vec::with_capacity(count);
+        for item in splits {
+            ids.push(item.id);
+            cat_ids.push(item.category_id);
+            amounts.push(item.amount);
+            notes.push(item.notes);
+            reimb_flags.push(item.is_reimbursable);
+        }
+
+        let split_rows = sqlx::query_as::<_, SplitRow>(
+            r#"
+            INSERT INTO transaction_splits (
+                id, workspace_id, transaction_id, category_id, amount, notes, is_reimbursable
+            )
+            SELECT u.id, $1, $2, u.cat_id, u.amount, u.notes, u.reimb
+            FROM UNNEST($3::uuid[], $4::uuid[], $5::numeric[], $6::text[], $7::bool[])
+                AS u(id, cat_id, amount, notes, reimb)
+            RETURNING id, workspace_id, transaction_id, category_id, amount, notes, is_reimbursable, created_at
+            "#,
+        )
+        .bind(record.workspace_id)
+        .bind(parent.id)
+        .bind(&ids)
+        .bind(&cat_ids)
+        .bind(&amounts)
+        .bind(&notes)
+        .bind(&reimb_flags)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await?;
+        Ok((parent, split_rows.into_iter().map(map_split_row).collect()))
+    }
+
+    async fn list_splits_for_transaction(
+        &self,
+        workspace_id: Uuid,
+        transaction_id: Uuid,
+    ) -> AppResult<Vec<TransactionSplit>> {
+        let rows = sqlx::query_as::<_, SplitRow>(
+            r#"
+            SELECT id, workspace_id, transaction_id, category_id, amount, notes, is_reimbursable, created_at
+            FROM transaction_splits
+            WHERE workspace_id = $1 AND transaction_id = $2
+            ORDER BY id ASC
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(transaction_id)
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(map_split_row).collect())
+    }
+
+    async fn settle_reimbursement_atomic(
+        &self,
+        original_tx_id: Uuid,
+        settlement_record: NewTransactionRecord,
+        settlement_amount: Decimal,
+        plan: BalanceMutationPlan,
+    ) -> AppResult<(Transaction, Transaction)> {
+        let mut tx = self.tx_manager.begin().await?;
+        let workspace_id = settlement_record.workspace_id;
+
+        lock_accounts_in_sorted_order(tx.conn(), workspace_id, &plan.lock_account_ids_sorted)
+            .await?;
+
+        let update_sql = format!(
+            "UPDATE transactions \
+             SET reimbursed_amount = reimbursed_amount + $3, updated_at = NOW() \
+             WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL \
+               AND is_reimbursable = TRUE AND reimbursed_amount + $3 <= amount \
+             RETURNING {TX_SELECT_COLS}"
+        );
+        let updated_orig_row = sqlx::query_as::<_, TransactionRow>(&update_sql)
+            .bind(workspace_id)
+            .bind(original_tx_id)
+            .bind(settlement_amount)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(map_sqlx_error)?
+            .ok_or_else(|| {
+                AppError::unprocessable(
+                    ErrorReason::ReimbursedExceedsTransactionAmount,
+                    "Nominal pelunasan talangan melebihi sisa piutang transaksi asli",
+                    None,
+                )
+            })?;
+
+        apply_balance_deltas(tx.conn(), workspace_id, &plan.deltas).await?;
+        let settlement_tx = insert_transaction_row(tx.conn(), &settlement_record).await?;
+
+        tx.commit().await?;
+        Ok((map_transaction_row(updated_orig_row)?, settlement_tx))
     }
 }
