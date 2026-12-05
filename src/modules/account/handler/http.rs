@@ -3,7 +3,6 @@
 
 use axum::{
     extract::{Path, Query, State},
-    middleware,
     routing::{get, post},
     Router,
 };
@@ -18,12 +17,8 @@ use crate::{
     pkg::{
         error::AppResult,
         middleware::{
-            auth_guard::{auth_guard_middleware, AuthGuardState},
-            correlation_id::CorrelationId,
-            workspace_guard::{
-                workspace_guard_middleware, WorkspaceCtx, WorkspaceGuardState,
-                WorkspaceMembershipResolver,
-            },
+            mount_workspace_routes, AuthGuardState, CorrelationId, WorkspaceCtx,
+            WorkspaceGuardState, WorkspaceMembershipResolver,
         },
         response::ApiResponse,
         validator::ValidatedJson,
@@ -35,7 +30,7 @@ pub fn routes<R: AccountStore, G: WorkspaceMembershipResolver>(
     auth_guard: AuthGuardState,
     workspace_guard: WorkspaceGuardState<G>,
 ) -> Router {
-    Router::new()
+    let router = Router::new()
         .route(
             "/api/v1/accounts",
             get(list_accounts::<R>).post(create_account::<R>),
@@ -53,16 +48,8 @@ pub fn routes<R: AccountStore, G: WorkspaceMembershipResolver>(
         .route(
             "/api/v1/accounts/{account_id}/reconciliations",
             get(list_reconciliations::<R>),
-        )
-        .route_layer(middleware::from_fn_with_state(
-            workspace_guard,
-            workspace_guard_middleware::<G>,
-        ))
-        .route_layer(middleware::from_fn_with_state(
-            auth_guard,
-            auth_guard_middleware,
-        ))
-        .with_state(usecase)
+        );
+    mount_workspace_routes(router, usecase, auth_guard, workspace_guard)
 }
 
 async fn list_accounts<R: AccountStore>(

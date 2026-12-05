@@ -8,8 +8,9 @@ use std::future::Future;
 use axum::{
     extract::{FromRequestParts, Request, State},
     http::{request::Parts, Method},
-    middleware::Next,
+    middleware::{self, Next},
     response::{IntoResponse, Response},
+    Router,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -23,7 +24,10 @@ use crate::{
             WORKSPACE_MEMBERSHIP_CACHE_TTL_SECS,
         },
         error::{AppError, AppResult, ErrorReason},
-        middleware::correlation_id::CorrelationId,
+        middleware::{
+            auth_guard::{auth_guard_middleware, AuthGuardState},
+            correlation_id::CorrelationId,
+        },
     },
 };
 
@@ -181,6 +185,30 @@ pub async fn workspace_guard_middleware<R: WorkspaceMembershipResolver>(
     });
 
     next.run(req).await
+}
+
+/// Wraps a workspace-scoped `Router<S>` with `auth_guard` (outer) and `workspace_guard` (inner)
+/// in the exact required order, eliminating duplicated layer wiring across feature handlers.
+pub fn mount_workspace_routes<S, G>(
+    router: Router<S>,
+    state: S,
+    auth_guard: AuthGuardState,
+    workspace_guard: WorkspaceGuardState<G>,
+) -> Router
+where
+    S: Clone + Send + Sync + 'static,
+    G: WorkspaceMembershipResolver,
+{
+    router
+        .route_layer(middleware::from_fn_with_state(
+            workspace_guard,
+            workspace_guard_middleware::<G>,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            auth_guard,
+            auth_guard_middleware,
+        ))
+        .with_state(state)
 }
 
 /// Verified workspace context extractor for workspace-scoped handlers (`WorkspaceCtx(WorkspaceAuthCtx)`).

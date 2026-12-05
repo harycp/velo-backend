@@ -10,7 +10,10 @@ use uuid::Uuid;
 pub use crate::modules::account::ports::AccountStore;
 use crate::{
     domain::{account::AccountType, common::WorkspaceAuthCtx},
-    pkg::error::{AppError, AppResult, ErrorReason},
+    pkg::{
+        error::{AppError, AppResult, ErrorReason},
+        security::rbac,
+    },
 };
 
 #[derive(Clone)]
@@ -25,13 +28,7 @@ impl<R: AccountStore> AccountUsecase<R> {
     }
 
     pub(crate) fn require_writer(ctx: &WorkspaceAuthCtx) -> AppResult<()> {
-        if !ctx.role.can_write() {
-            return Err(AppError::forbidden(
-                ErrorReason::InsufficientWorkspaceRole,
-                "Peran VIEWER tidak dapat mengubah rekening workspace",
-            ));
-        }
-        Ok(())
+        rbac::require_writer(ctx)
     }
 
     pub(crate) fn trim_optional(raw: Option<String>) -> Option<String> {

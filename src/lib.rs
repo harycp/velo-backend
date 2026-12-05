@@ -33,6 +33,10 @@ use crate::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
         },
+        category::{
+            handler::http::routes as category_routes, repository::PostgresCategoryRepository,
+            usecase::CategoryUsecase,
+        },
         system::{
             handler::http::{fallback_not_found, routes as system_routes},
             repository::SystemRepository,
@@ -149,8 +153,11 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         cache: infra.cache,
     };
 
-    let account_repo = PostgresAccountRepository::new(infra.db_pool);
+    let account_repo = PostgresAccountRepository::new(infra.db_pool.clone());
     let account_usecase = AccountUsecase::new(account_repo);
+
+    let category_repo = PostgresCategoryRepository::new(infra.db_pool);
+    let category_usecase = CategoryUsecase::new(category_repo);
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -193,7 +200,16 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
             auth_guard.clone(),
             workspace_guard.clone(),
         ))
-        .merge(account_routes(account_usecase, auth_guard, workspace_guard))
+        .merge(account_routes(
+            account_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(category_routes(
+            category_usecase,
+            auth_guard,
+            workspace_guard,
+        ))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(

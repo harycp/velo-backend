@@ -11,7 +11,8 @@ use crate::{
     pkg::{
         cache::HybridCache,
         constants::{CACHE_PREFIX_WORKSPACE_DEFAULT, CACHE_PREFIX_WORKSPACE_MEMBER},
-        error::{AppError, AppResult, ErrorReason},
+        error::AppResult,
+        security::rbac,
     },
 };
 
@@ -28,23 +29,11 @@ impl<R: WorkspaceStore> WorkspaceUsecase<R> {
     }
 
     pub(crate) fn require_writer(ctx: &WorkspaceAuthCtx) -> AppResult<()> {
-        if !ctx.role.can_write() {
-            return Err(AppError::forbidden(
-                ErrorReason::InsufficientWorkspaceRole,
-                "Peran VIEWER tidak memiliki izin untuk mengubah data workspace",
-            ));
-        }
-        Ok(())
+        rbac::require_writer(ctx)
     }
 
     pub(crate) fn require_owner(ctx: &WorkspaceAuthCtx) -> AppResult<()> {
-        if !ctx.role.can_manage_members() {
-            return Err(AppError::forbidden(
-                ErrorReason::InsufficientWorkspaceRole,
-                "Tindakan ini hanya diizinkan untuk peran OWNER workspace",
-            ));
-        }
-        Ok(())
+        rbac::require_owner(ctx)
     }
 
     pub(crate) async fn evict_member_cache(&self, user_id: Uuid, workspace_id: Uuid) {
