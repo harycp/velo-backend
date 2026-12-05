@@ -34,6 +34,10 @@ use crate::{
             repository::SystemRepository,
             usecase::SystemUsecase,
         },
+        workspace::{
+            handler::http::routes as workspace_routes, repository::PostgresWorkspaceRepository,
+            usecase::WorkspaceUsecase,
+        },
     },
     pkg::{
         cache::{HybridCache, UpstashRedis},
@@ -50,6 +54,7 @@ use crate::{
             auth_guard::AuthGuardState,
             correlation_id::correlation_id_middleware,
             rate_limiter::{rate_limit_middleware, IpRateLimiter},
+            workspace_guard::WorkspaceGuardState,
         },
         security::google::GoogleHttpVerifier,
     },
@@ -129,6 +134,14 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
     );
     let auth_guard = AuthGuardState {
         jwt_access_secret: cfg.jwt_access_secret.clone(),
+        cache: infra.cache.clone(),
+    };
+
+    let workspace_repo =
+        PostgresWorkspaceRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let workspace_usecase = WorkspaceUsecase::new(workspace_repo.clone(), infra.cache.clone());
+    let workspace_guard = WorkspaceGuardState {
+        resolver: workspace_repo,
         cache: infra.cache,
     };
 
@@ -167,7 +180,12 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
 
     Router::new()
         .merge(system_routes(system_usecase))
-        .merge(auth_routes(auth_usecase, auth_guard))
+        .merge(auth_routes(auth_usecase, auth_guard.clone()))
+        .merge(workspace_routes(
+            workspace_usecase,
+            auth_guard,
+            workspace_guard,
+        ))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(

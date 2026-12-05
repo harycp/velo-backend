@@ -7,10 +7,15 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    domain::auth::{ClientPlatform, User},
-    modules::auth::ports::{
-        AuthStore, NewRegistrationBundle, NewSessionRecord, SessionLookupRecord, UserAuthRecord,
-        STANDARD_CATEGORY_SEEDS,
+    domain::{
+        auth::{ClientPlatform, User},
+        workspace::WorkspaceKind,
+    },
+    modules::{
+        auth::ports::{
+            AuthStore, NewRegistrationBundle, NewSessionRecord, SessionLookupRecord, UserAuthRecord,
+        },
+        workspace::{ports::NewWorkspaceBundle, repository::provision_workspace_in_tx},
     },
     pkg::{
         database::{map_sqlx_error, TxManager},
@@ -200,103 +205,18 @@ impl AuthStore for PostgresAuthRepository {
             }
         })?;
 
-        // 2. Provision default personal workspace + OWNER membership + Sheet-09 settings
-        sqlx::query(
-            r#"
-            INSERT INTO workspaces (id, name, workspace_kind, base_currency, timezone, created_by)
-            VALUES ($1, $2, 'PERSONAL', $3, $4, $5)
-            "#,
-        )
-        .bind(bundle.workspace_id)
-        .bind(&bundle.workspace_name)
-        .bind(&bundle.base_currency)
-        .bind(&bundle.timezone)
-        .bind(bundle.user_id)
-        .execute(tx.conn())
-        .await
-        .map_err(map_sqlx_error)?;
-
-        sqlx::query(
-            r#"
-            INSERT INTO workspace_members (workspace_id, user_id, role, is_default)
-            VALUES ($1, $2, 'OWNER', TRUE)
-            "#,
-        )
-        .bind(bundle.workspace_id)
-        .bind(bundle.user_id)
-        .execute(tx.conn())
-        .await
-        .map_err(map_sqlx_error)?;
-
-        let s = &bundle.default_settings;
-        sqlx::query(
-            r#"
-            INSERT INTO workspace_settings (
-                workspace_id, untracked_cash_ewallet_mode, target_savings_rate,
-                target_emergency_fund_months, max_dsr_ratio, budget_warning_threshold,
-                avg_expense_window_months, max_needs_ratio, max_wants_ratio, max_debt_to_asset_ratio
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            "#,
-        )
-        .bind(bundle.workspace_id)
-        .bind(s.untracked_cash_ewallet_mode.as_str())
-        .bind(s.target_savings_rate)
-        .bind(i16::from(s.target_emergency_fund_months))
-        .bind(s.max_dsr_ratio)
-        .bind(s.budget_warning_threshold)
-        .bind(i16::from(s.avg_expense_window_months))
-        .bind(s.max_needs_ratio)
-        .bind(s.max_wants_ratio)
-        .bind(s.max_debt_to_asset_ratio)
-        .execute(tx.conn())
-        .await
-        .map_err(map_sqlx_error)?;
-
-        // 3. Bulk-seed 19 standard categories + 1 protected Uncategorized bucket in a single UNNEST query
-        let count = STANDARD_CATEGORY_SEEDS.len();
-        let mut ids = Vec::with_capacity(count);
-        let mut slugs = Vec::with_capacity(count);
-        let mut names = Vec::with_capacity(count);
-        let mut kinds = Vec::with_capacity(count);
-        let mut groups: Vec<Option<String>> = Vec::with_capacity(count);
-        let mut uncat_flags = Vec::with_capacity(count);
-        let mut orders = Vec::with_capacity(count);
-
-        for seed in STANDARD_CATEGORY_SEEDS {
-            ids.push(Uuid::now_v7());
-            slugs.push(seed.slug.to_string());
-            names.push(seed.name.to_string());
-            kinds.push(seed.kind.to_string());
-            groups.push(seed.budget_group.map(ToString::to_string));
-            uncat_flags.push(seed.is_uncategorized_bucket);
-            orders.push(seed.sort_order);
-        }
-
-        sqlx::query(
-            r#"
-            INSERT INTO categories (
-                id, workspace_id, slug, name, kind, budget_group,
-                is_system_default, is_uncategorized_bucket, sort_order
-            )
-            SELECT id, $1, slug, name, kind, budget_group, TRUE, is_uncat, sort_order
-            FROM UNNEST(
-                $2::uuid[], $3::varchar[], $4::varchar[], $5::varchar[],
-                $6::varchar[], $7::boolean[], $8::smallint[]
-            ) AS t(id, slug, name, kind, budget_group, is_uncat, sort_order)
-            "#,
-        )
-        .bind(bundle.workspace_id)
-        .bind(&ids)
-        .bind(&slugs)
-        .bind(&names)
-        .bind(&kinds)
-        .bind(&groups)
-        .bind(&uncat_flags)
-        .bind(&orders)
-        .execute(tx.conn())
-        .await
-        .map_err(map_sqlx_error)?;
+        // 2. Provision default personal workspace, OWNER membership, Sheet-09 settings & 20 categories
+        let ws_bundle = NewWorkspaceBundle {
+            workspace_id: bundle.workspace_id,
+            owner_user_id: bundle.user_id,
+            name: bundle.workspace_name,
+            workspace_kind: WorkspaceKind::Personal,
+            base_currency: bundle.base_currency,
+            timezone: bundle.timezone,
+            is_default: true,
+            default_settings: bundle.default_settings,
+        };
+        provision_workspace_in_tx(tx.conn(), &ws_bundle).await?;
 
         // 4. Persist initial authentication session
         insert_session_row(tx.conn(), &bundle.initial_session).await?;

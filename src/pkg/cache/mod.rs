@@ -83,6 +83,30 @@ impl HybridCache {
         self.l1.get_str(key).await.is_some()
     }
 
+    /// Reads JSON strictly from L1 RAM (0 Upstash L2 commands; ideal for short-lived RBAC membership cache).
+    pub async fn get_l1_json<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let raw = self.l1.get_str(key).await?;
+        match serde_json::from_str::<T>(&raw) {
+            Ok(val) => Some(val),
+            Err(_) => {
+                self.l1.invalidate(key).await;
+                None
+            }
+        }
+    }
+
+    /// Writes JSON strictly into L1 RAM with explicit TTL (0 Upstash L2 commands).
+    pub async fn set_l1_json<T: Serialize>(&self, key: &str, value: &T, ttl_secs: u64) {
+        if let Ok(json) = serde_json::to_string(value) {
+            self.l1.set_str(key, json, ttl_secs).await;
+        }
+    }
+
+    /// Invalidates an entry strictly in L1 RAM (0 Upstash L2 commands).
+    pub async fn invalidate_l1(&self, key: &str) {
+        self.l1.invalidate(key).await;
+    }
+
     /// Writes a short marker into both L1 and L2 (Fail-Open) for immediate revocation tracking.
     pub async fn mark_flag(&self, key: &str, ttl_secs: u64) {
         self.l1.set_str(key, "1".to_string(), ttl_secs).await;

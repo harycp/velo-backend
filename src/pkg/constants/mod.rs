@@ -80,3 +80,8 @@ pub const DEFAULT_MAIL_FROM: &str = "Velo Finance <noreply@velo.local>";
 pub const EXTERNAL_HTTP_TIMEOUT_SECS: u64 = 10;
 pub const GOOGLE_TOKENINFO_URL: &str = "https://oauth2.googleapis.com/tokeninfo";
 pub const RESEND_EMAILS_URL: &str = "https://api.resend.com/emails";
+
+/// Workspace RBAC L1 cache TTL (30 seconds; 0 Upstash commands on hot requests).
+pub const WORKSPACE_MEMBERSHIP_CACHE_TTL_SECS: u64 = 30;
+pub const CACHE_PREFIX_WORKSPACE_MEMBER: &str = "ws:member:";
+pub const CACHE_PREFIX_WORKSPACE_DEFAULT: &str = "ws:default:";

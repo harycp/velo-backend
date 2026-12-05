@@ -231,3 +231,31 @@ pub struct UpdateWorkspaceSettingsRequest {
     #[serde(default, with = "rust_decimal::serde::str_option")]
     pub max_debt_to_asset_ratio: Option<Decimal>,
 }
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateWorkspaceRequest {
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "Nama workspace harus antara 2 sampai 100 karakter"
+    ))]
+    pub name: Option<String>,
+    pub workspace_kind: Option<WorkspaceKind>,
+    #[validate(length(min = 3, max = 64, message = "Zona waktu tidak valid"))]
+    pub timezone: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteWorkspaceMemberRequest {
+    #[validate(email(message = "Format email anggota tidak valid"))]
+    pub email: String,
+    pub role: WorkspaceRole,
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateWorkspaceMemberRoleRequest {
+    pub role: WorkspaceRole,
+}
