@@ -94,3 +94,72 @@ pub fn remaining_days_in_current_month(today: Date) -> u32 {
     let inclusive = last_day.saturating_sub(today.day()).saturating_add(1);
     u32::from(inclusive.max(1))
 }
+
+/// Parses canonical `YYYY-MM` period strings into `(year, month, first_day, last_day)`.
+pub fn parse_period_month(raw: &str) -> AppResult<(i32, u8, Date, Date)> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 7 || bytes[4] != b'-' {
+        return Err(AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            "Format periode bulan harus YYYY-MM (contoh: 2026-10)",
+        ));
+    }
+
+    let year = trimmed[0..4].parse::<i32>().map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            "Tahun pada periode bulan tidak valid",
+        )
+    })?;
+    let month = trimmed[5..7].parse::<u8>().map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            "Bulan pada periode bulan tidak valid (gunakan 01..=12)",
+        )
+    })?;
+
+    let (first_day, last_day) = calendar_month_bounds(year, month)?;
+    Ok((year, month, first_day, last_day))
+}
+
+/// Formats `(year, month)` into canonical `YYYY-MM`.
+#[must_use]
+pub fn format_period_month(year: i32, month: u8) -> String {
+    format!("{year:04}-{month:02}")
+}
+
+/// Computes the immediately preceding calendar month (`2026-01` -> `2025-12`).
+pub fn previous_period_month(year: i32, month: u8) -> AppResult<(i32, u8, String)> {
+    let (prev_year, prev_month) = if month == 1 {
+        (year.saturating_sub(1), 12)
+    } else {
+        (year, month.saturating_sub(1))
+    };
+    let _ = calendar_month_bounds(prev_year, prev_month)?;
+    Ok((
+        prev_year,
+        prev_month,
+        format_period_month(prev_year, prev_month),
+    ))
+}
+
+/// Advances a calendar date by `months` months while clamping month-end days cleanly
+/// (e.g. `2026-01-31` + 1 month -> `2026-02-28`).
+pub fn add_calendar_months(base: Date, months: u32) -> AppResult<Date> {
+    let base_total = i64::from(base.year()) * 12 + i64::from(u8::from(base.month()) - 1);
+    let target_total = base_total.saturating_add(i64::from(months));
+    let target_year = i32::try_from(target_total.div_euclid(12)).map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            "Tanggal proyeksi melampaui batas kalender yang didukung",
+        )
+    })?;
+    let target_month = u8::try_from(target_total.rem_euclid(12) + 1).map_err(|_| {
+        AppError::bad_request(
+            ErrorReason::InvalidCalendarPeriod,
+            "Bulan proyeksi tidak valid",
+        )
+    })?;
+    resolve_due_date_in_month(target_year, target_month, base.day())
+}

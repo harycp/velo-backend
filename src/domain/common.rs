@@ -64,6 +64,12 @@ pub mod iso_date {
 /// Serialized as exact string in DTOs via `rust_decimal::serde::str` to preserve precision in JS clients.
 pub type Money = Decimal;
 
+/// Trims an optional text input and collapses whitespace-only values to `None`.
+#[must_use]
+pub fn trim_optional_string(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SortOrder {

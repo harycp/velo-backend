@@ -97,3 +97,9 @@ pub const RESEND_EMAILS_URL: &str = "https://api.resend.com/emails";
 pub const WORKSPACE_MEMBERSHIP_CACHE_TTL_SECS: u64 = 30;
 pub const CACHE_PREFIX_WORKSPACE_MEMBER: &str = "ws:member:";
 pub const CACHE_PREFIX_WORKSPACE_DEFAULT: &str = "ws:default:";
+
+/// Burn-rate pacing tolerance above elapsed calendar-day pace in basis points (1000 bps = 10.00%).
+pub const BUDGET_PACING_TOLERANCE_BPS: i64 = 1000;
+
+/// Maximum calendar months projected forward for savings goal completion date estimates (100 years).
+pub const GOAL_MAX_PROJECTION_MONTHS: u32 = 1200;

@@ -35,9 +35,17 @@ use crate::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
         },
+        budget::{
+            handler::http::routes as budget_routes, repository::PostgresBudgetRepository,
+            usecase::BudgetUsecase,
+        },
         category::{
             handler::http::routes as category_routes, repository::PostgresCategoryRepository,
             usecase::CategoryUsecase,
+        },
+        goal::{
+            handler::http::routes as goal_routes, repository::PostgresGoalRepository,
+            usecase::GoalUsecase,
         },
         statement_import::{
             handler::http::routes as statement_import_routes, ports::HybridCacheLockProvider,
@@ -174,13 +182,21 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         PostgresTransactionRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let transaction_usecase = TransactionUsecase::new(transaction_repo);
 
-    let import_repo = PostgresStatementImportRepository::new(infra.db_pool, infra.tx_manager);
+    let import_repo =
+        PostgresStatementImportRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let import_locks = HybridCacheLockProvider::new(infra.cache);
     let import_usecase = StatementImportUsecase::new(
         import_repo,
         import_locks,
         Arc::new(StatementParserRegistry::with_default_parsers()),
     );
+
+    let budget_repo =
+        PostgresBudgetRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let budget_usecase = BudgetUsecase::new(budget_repo);
+
+    let goal_repo = PostgresGoalRepository::new(infra.db_pool, infra.tx_manager);
+    let goal_usecase = GoalUsecase::new(goal_repo);
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -240,9 +256,15 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         ))
         .merge(statement_import_routes(
             import_usecase,
-            auth_guard,
-            workspace_guard,
+            auth_guard.clone(),
+            workspace_guard.clone(),
         ))
+        .merge(budget_routes(
+            budget_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(goal_routes(goal_usecase, auth_guard, workspace_guard))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(

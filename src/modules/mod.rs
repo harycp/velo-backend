@@ -1,6 +1,8 @@
 pub mod account;
 pub mod auth;
+pub mod budget;
 pub mod category;
+pub mod goal;
 pub mod statement_import;
 pub mod system;
 pub mod transaction;
