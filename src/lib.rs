@@ -24,10 +24,16 @@ use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 
 use crate::{
     config::AppConfig,
-    modules::system::{
-        handler::http::{fallback_not_found, routes as system_routes},
-        repository::SystemRepository,
-        usecase::SystemUsecase,
+    modules::{
+        auth::{
+            handler::http::routes as auth_routes, repository::PostgresAuthRepository,
+            usecase::AuthUsecase,
+        },
+        system::{
+            handler::http::{fallback_not_found, routes as system_routes},
+            repository::SystemRepository,
+            usecase::SystemUsecase,
+        },
     },
     pkg::{
         cache::{HybridCache, UpstashRedis},
@@ -40,6 +46,7 @@ use crate::{
         },
         error::{AppError, AppResult},
         middleware::{
+            auth_guard::AuthGuardState,
             correlation_id::correlation_id_middleware,
             rate_limiter::{rate_limit_middleware, IpRateLimiter},
         },
@@ -96,9 +103,22 @@ impl AppInfra {
 
 /// Constructs the complete Axum HTTP router using explicit shared infrastructure handles.
 pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
-    let system_repo = SystemRepository::new(infra.db_pool, infra.cache);
+    let system_repo = SystemRepository::new(infra.db_pool.clone(), infra.cache.clone());
     let system_usecase =
         SystemUsecase::new(cfg.app_name.clone(), cfg.app_env.as_str(), system_repo);
+
+    let auth_repo = PostgresAuthRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let auth_usecase = AuthUsecase::new(
+        auth_repo,
+        infra.cache.clone(),
+        cfg.jwt_access_secret.clone(),
+        cfg.app_env.is_production(),
+    );
+    let auth_guard = AuthGuardState {
+        jwt_access_secret: cfg.jwt_access_secret.clone(),
+        cache: infra.cache,
+    };
+
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
     let allowed_origins = cfg
@@ -134,6 +154,7 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
 
     Router::new()
         .merge(system_routes(system_usecase))
+        .merge(auth_routes(auth_usecase, auth_guard))
         .fallback(fallback_not_found)
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(

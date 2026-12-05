@@ -78,6 +78,17 @@ impl HybridCache {
         self.l2.del(key).await;
     }
 
+    /// Checks strictly L1 RAM without consuming any Upstash L2 commands (used by hot-path JWT auth guard).
+    pub async fn contains_in_l1(&self, key: &str) -> bool {
+        self.l1.get_str(key).await.is_some()
+    }
+
+    /// Writes a short marker into both L1 and L2 (Fail-Open) for immediate revocation tracking.
+    pub async fn mark_flag(&self, key: &str, ttl_secs: u64) {
+        self.l1.set_str(key, "1".to_string(), ttl_secs).await;
+        self.l2.set_str_ex(key, "1", ttl_secs).await;
+    }
+
     /// Increments an atomic TTL-bounded counter in L2 Redis (e.g., OTP/login brute-force guard).
     pub async fn incr_counter(&self, key: &str, ttl_secs: u64) -> AppResult<i64> {
         self.l2.incr_with_ttl(key, ttl_secs).await

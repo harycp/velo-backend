@@ -37,3 +37,29 @@ pub const L1_BACKFILL_TTL_SECS: u64 = 60;
 
 /// Hard timeout for a single Upstash command so a slow network never hangs a request.
 pub const L2_COMMAND_TIMEOUT_MS: u64 = 2_000;
+
+/// Access JWT lifetime (15 minutes).
+pub const ACCESS_TOKEN_TTL_SECS: u64 = 15 * 60;
+
+/// Refresh session lifetime (30 days).
+pub const REFRESH_TOKEN_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Cookie name used to carry HttpOnly refresh tokens for Web clients.
+pub const REFRESH_COOKIE_NAME: &str = "velo_refresh_token";
+
+/// Maximum consecutive failed password logins allowed before temporary lockout.
+pub const LOGIN_MAX_FAILED_ATTEMPTS: i64 = 5;
+
+/// Brute-force login lockout window (15 minutes).
+pub const LOGIN_LOCKOUT_WINDOW_SECS: u64 = 15 * 60;
+
+/// Redis / L1 key prefix for revoked session IDs (`jti`/`sid`).
+pub const CACHE_PREFIX_SESSION_REVOKED: &str = "session:revoked:";
+
+/// Redis key prefix for per-email login brute-force counters.
+pub const CACHE_PREFIX_LOGIN_FAIL: &str = "auth:login_fail:";
+
+/// Default workspace provisioned automatically on user registration.
+pub const DEFAULT_PERSONAL_WORKSPACE_NAME: &str = "Keuangan Pribadi";
+pub const DEFAULT_BASE_CURRENCY: &str = "IDR";
+pub const DEFAULT_TIMEZONE_WIB: &str = "Asia/Jakarta";
