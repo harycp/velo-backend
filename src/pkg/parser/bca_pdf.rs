@@ -615,9 +615,10 @@ fn extract_embedded_tanggal(upper: &str) -> Option<(u8, Month)> {
 
 fn extract_va_code_and_merchant(raw: &str) -> Option<(String, String)> {
     for token in raw.split_whitespace() {
-        let Some((left, right)) = token.split_once('/') else {
+        let Some((left, raw_right)) = token.split_once('/') else {
             continue;
         };
+        let right = raw_right.trim_end_matches([',', ';', '.']);
         // BCA VA format: 4–6 digit company code + `/` + alphabetic merchant label (`12208/SHOPEEPAY`).
         // Explicitly excludes date/code prefixes like `1610/FTFVA/WS95271` or `2110/RFNDVA`.
         if (4..=6).contains(&left.len())
