@@ -22,7 +22,13 @@ use crate::{
         TransactionStore,
     },
     pkg::{
-        database::{map_sqlx_error, TxManager},
+        database::{
+            idempotency::{
+                claim_idempotency, finalize_idempotency,
+                lock_workspace_accounts_for_update as lock_accounts_in_sorted_order,
+            },
+            map_sqlx_error, TxManager,
+        },
         error::{AppError, AppResult, ErrorReason},
     },
 };
@@ -87,13 +93,6 @@ struct TransactionRow {
 struct CategoryKindRow {
     id: Uuid,
     kind: String,
-}
-
-#[derive(FromRow)]
-struct IdempotencyRow {
-    request_hash: String,
-    status: String,
-    response_body: Option<serde_json::Value>,
 }
 
 #[derive(FromRow)]
@@ -222,43 +221,6 @@ fn map_transaction_row(row: TransactionRow) -> AppResult<Transaction> {
     })
 }
 
-/// Locks all affected active accounts in deterministic ascending UUID order (`ORDER BY id ASC FOR UPDATE`)
-/// so concurrent bidirectional transfers never deadlock.
-async fn lock_accounts_in_sorted_order(
-    conn: &mut PgConnection,
-    workspace_id: Uuid,
-    sorted_ids: &[Uuid],
-) -> AppResult<()> {
-    if sorted_ids.is_empty() {
-        return Ok(());
-    }
-
-    let locked_ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"
-        SELECT id
-        FROM accounts
-        WHERE workspace_id = $1
-          AND id = ANY($2::uuid[])
-          AND deleted_at IS NULL
-        ORDER BY id ASC
-        FOR UPDATE
-        "#,
-    )
-    .bind(workspace_id)
-    .bind(sorted_ids)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(map_sqlx_error)?;
-
-    if locked_ids.len() != sorted_ids.len() {
-        return Err(AppError::not_found(
-            ErrorReason::NotFound,
-            "Rekening yang dipilih tidak ditemukan atau sudah diarsipkan pada workspace ini",
-        ));
-    }
-    Ok(())
-}
-
 async fn apply_balance_deltas(
     conn: &mut PgConnection,
     workspace_id: Uuid,
@@ -281,74 +243,6 @@ async fn apply_balance_deltas(
         .map_err(map_sqlx_error)?;
     }
     Ok(())
-}
-
-/// Attempts to claim an idempotency slot. Returns `Ok(Some(tx))` on safe replay of a previously
-/// completed identical request, `Ok(None)` when newly claimed, or `Err(409)` on hash mismatch / in-flight race.
-async fn claim_or_replay_idempotency(
-    conn: &mut PgConnection,
-    idem: &IdempotencySpec,
-) -> AppResult<Option<Transaction>> {
-    let inserted = sqlx::query(
-        r#"
-        INSERT INTO idempotency_keys (
-            user_id, idempotency_key, endpoint, request_hash, status, expires_at
-        )
-        VALUES ($1, $2, $3, $4, 'IN_PROGRESS', NOW() + INTERVAL '24 hours')
-        ON CONFLICT (user_id, idempotency_key) DO NOTHING
-        "#,
-    )
-    .bind(idem.user_id)
-    .bind(&idem.key)
-    .bind(&idem.endpoint)
-    .bind(&idem.request_hash)
-    .execute(&mut *conn)
-    .await
-    .map_err(map_sqlx_error)?;
-
-    if inserted.rows_affected() == 1 {
-        return Ok(None);
-    }
-
-    let existing = sqlx::query_as::<_, IdempotencyRow>(
-        r#"
-        SELECT request_hash, status, response_body
-        FROM idempotency_keys
-        WHERE user_id = $1 AND idempotency_key = $2
-        "#,
-    )
-    .bind(idem.user_id)
-    .bind(&idem.key)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(map_sqlx_error)?
-    .ok_or_else(|| {
-        AppError::conflict(
-            ErrorReason::DuplicateIdempotencyRequest,
-            "Permintaan idempotensi sedang diproses, silakan coba sesaat lagi",
-        )
-    })?;
-
-    if existing.request_hash != idem.request_hash {
-        return Err(AppError::conflict(
-            ErrorReason::DuplicateIdempotencyRequest,
-            "Idempotency-Key sudah pernah digunakan untuk payload transaksi yang berbeda",
-        ));
-    }
-
-    if existing.status == "COMPLETED" {
-        if let Some(body) = existing.response_body {
-            let replayed: Transaction = serde_json::from_value(body).map_err(|err| {
-                AppError::internal(format!("Failed to deserialize idempotent response: {err}"))
-            })?;
-            return Ok(Some(replayed));
-        }
-    }
-
-    Err(AppError::conflict(
-        ErrorReason::DuplicateIdempotencyRequest,
-        "Permintaan transaksi dengan Idempotency-Key ini sedang diproses",
-    ))
 }
 
 impl TransactionStore for PostgresTransactionRepository {
@@ -402,7 +296,15 @@ impl TransactionStore for PostgresTransactionRepository {
         let mut tx = self.tx_manager.begin().await?;
 
         if let Some(ref idem) = idempotency {
-            if let Some(replayed) = claim_or_replay_idempotency(tx.conn(), idem).await? {
+            if let Some(replayed) = claim_idempotency::<Transaction>(
+                tx.conn(),
+                idem.user_id,
+                &idem.key,
+                &idem.endpoint,
+                &idem.request_hash,
+            )
+            .await?
+            {
                 tx.commit().await?;
                 return Ok(replayed);
             }
@@ -419,22 +321,7 @@ impl TransactionStore for PostgresTransactionRepository {
         let created = insert_transaction_row(tx.conn(), &record).await?;
 
         if let Some(ref idem) = idempotency {
-            let body_json = serde_json::to_value(&created).map_err(|err| {
-                AppError::internal(format!("Failed to serialize idempotent tx: {err}"))
-            })?;
-            sqlx::query(
-                r#"
-                UPDATE idempotency_keys
-                SET status = 'COMPLETED', response_code = 201, response_body = $3
-                WHERE user_id = $1 AND idempotency_key = $2
-                "#,
-            )
-            .bind(idem.user_id)
-            .bind(&idem.key)
-            .bind(body_json)
-            .execute(tx.conn())
-            .await
-            .map_err(map_sqlx_error)?;
+            finalize_idempotency(tx.conn(), idem.user_id, &idem.key, 201, &created).await?;
         }
 
         tx.commit().await?;

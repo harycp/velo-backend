@@ -1,3 +1,4 @@
+pub mod idempotency;
 pub mod postgres;
 pub mod tx_manager;
 

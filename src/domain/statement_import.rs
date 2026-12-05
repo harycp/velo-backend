@@ -6,6 +6,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
+use validator::Validate;
 
 use crate::domain::{common::iso_date, transaction::TransactionType};
 
@@ -401,4 +402,77 @@ pub struct UploadStatementResponse {
     pub proposed_account: Option<ProposedAutoAccount>,
     pub summary: UploadStatementSummary,
     pub rows: Vec<ImportStagingRow>,
+}
+
+/// Optional query filter for `GET /api/v1/imports/{batchId}`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetImportBatchQuery {
+    pub needs_review: Option<bool>,
+}
+
+/// Single row mutation inside `PATCH /api/v1/imports/{batchId}/rows`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct StagingRowPatchItem {
+    pub row_id: Uuid,
+    pub proposed_tx_type: Option<TransactionType>,
+    pub proposed_category_id: Option<Uuid>,
+    pub proposed_destination_account_id: Option<Uuid>,
+    #[validate(length(min = 1, max = 255))]
+    pub cleaned_description: Option<String>,
+    #[validate(length(max = 1000))]
+    pub notes: Option<String>,
+    pub resolution_action: Option<StagingResolutionAction>,
+    pub save_as_rule: Option<bool>,
+}
+
+/// Batch update payload for `PATCH /api/v1/imports/{batchId}/rows`.
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStagingRowsRequest {
+    #[validate(length(min = 1, max = 500))]
+    #[validate(nested)]
+    pub rows: Vec<StagingRowPatchItem>,
+}
+
+/// Optional commit configuration for `POST /api/v1/imports/{batchId}/commit`.
+#[derive(Debug, Clone, Default, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitBatchRequest {
+    /// Automatically create the detected bank account when `batch.account_id` is `None` (default `true`).
+    pub approve_auto_create_account: Option<bool>,
+    /// Optional custom name override for the auto-created bank account.
+    #[validate(length(min = 1, max = 100))]
+    pub account_name: Option<String>,
+    /// Optional explicit existing account override instead of auto-creating.
+    pub account_id: Option<Uuid>,
+}
+
+/// Result returned after atomic ACID `UNNEST` batch commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitBatchResponse {
+    pub batch_id: Uuid,
+    pub account_id: Uuid,
+    pub auto_created_account: bool,
+    pub inserted_transactions_count: usize,
+    pub merged_transfers_count: usize,
+    pub skipped_rows_count: usize,
+    pub created_rules_count: usize,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub updated_cached_balance: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub statement_ending_balance: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub balance_discrepancy: Decimal,
+    pub reconciliation_id: Uuid,
+}
+
+/// Result returned when cancelling (`DELETE /api/v1/imports/{batchId}`) a staged batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardBatchResponse {
+    pub batch_id: Uuid,
+    pub status: ImportBatchStatus,
 }

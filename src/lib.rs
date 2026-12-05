@@ -12,6 +12,8 @@ pub mod domain;
 pub mod modules;
 pub mod pkg;
 
+use std::sync::Arc;
+
 use axum::{
     extract::DefaultBodyLimit,
     http::{HeaderValue, Method},
@@ -36,6 +38,10 @@ use crate::{
         category::{
             handler::http::routes as category_routes, repository::PostgresCategoryRepository,
             usecase::CategoryUsecase,
+        },
+        statement_import::{
+            handler::http::routes as statement_import_routes, ports::HybridCacheLockProvider,
+            repository::PostgresStatementImportRepository, usecase::StatementImportUsecase,
         },
         system::{
             handler::http::{fallback_not_found, routes as system_routes},
@@ -68,6 +74,7 @@ use crate::{
             rate_limiter::{rate_limit_middleware, IpRateLimiter},
             workspace_guard::WorkspaceGuardState,
         },
+        parser::StatementParserRegistry,
         security::google::GoogleHttpVerifier,
     },
 };
@@ -154,7 +161,7 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
     let workspace_usecase = WorkspaceUsecase::new(workspace_repo.clone(), infra.cache.clone());
     let workspace_guard = WorkspaceGuardState {
         resolver: workspace_repo,
-        cache: infra.cache,
+        cache: infra.cache.clone(),
     };
 
     let account_repo = PostgresAccountRepository::new(infra.db_pool.clone());
@@ -163,8 +170,17 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
     let category_repo = PostgresCategoryRepository::new(infra.db_pool.clone());
     let category_usecase = CategoryUsecase::new(category_repo);
 
-    let transaction_repo = PostgresTransactionRepository::new(infra.db_pool, infra.tx_manager);
+    let transaction_repo =
+        PostgresTransactionRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let transaction_usecase = TransactionUsecase::new(transaction_repo);
+
+    let import_repo = PostgresStatementImportRepository::new(infra.db_pool, infra.tx_manager);
+    let import_locks = HybridCacheLockProvider::new(infra.cache);
+    let import_usecase = StatementImportUsecase::new(
+        import_repo,
+        import_locks,
+        Arc::new(StatementParserRegistry::with_default_parsers()),
+    );
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -219,6 +235,11 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         ))
         .merge(transaction_routes(
             transaction_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(statement_import_routes(
+            import_usecase,
             auth_guard,
             workspace_guard,
         ))

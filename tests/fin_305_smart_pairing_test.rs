@@ -19,15 +19,20 @@ use velo_backend::{
             WorkspaceAuthCtx, WorkspaceRole,
         },
         statement_import::{
-            ExistingTransactionCandidate, ImportBatch, ImportBatchStatus, ImportStagingRow,
-            StagingMatchKind, StagingResolutionAction,
+            CommitBatchResponse, ExistingTransactionCandidate, ImportBatch, ImportBatchStatus,
+            ImportStagingRow, StagingMatchKind, StagingResolutionAction,
         },
         transaction::TransactionType,
         workspace::{UntrackedCashEwalletMode, WorkspaceSettings},
     },
-    modules::statement_import::{
-        ports::{ImportLockProvider, StatementImportStore},
-        usecase::{upload_statement::UploadStatementInput, StatementImportUsecase},
+    modules::{
+        statement_import::{
+            ports::{
+                CommitBatchPlan, ImportLockProvider, StagingRowUpdateRecord, StatementImportStore,
+            },
+            usecase::{upload_statement::UploadStatementInput, StatementImportUsecase},
+        },
+        transaction::ports::IdempotencySpec,
     },
     pkg::{
         error::{
@@ -641,6 +646,77 @@ impl StatementImportStore for MockImportStore {
         st.batches.push(batch.clone());
         st.staging_rows.extend(rows.iter().cloned());
         Ok(())
+    }
+
+    async fn find_batch_by_id(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+    ) -> AppResult<Option<ImportBatch>> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .batches
+            .iter()
+            .find(|b| b.workspace_id == workspace_id && b.id == batch_id)
+            .cloned())
+    }
+
+    async fn list_staging_rows(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+    ) -> AppResult<Vec<ImportStagingRow>> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .staging_rows
+            .iter()
+            .filter(|r| r.workspace_id == workspace_id && r.batch_id == batch_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn update_staging_rows(
+        &self,
+        _workspace_id: Uuid,
+        _batch_id: Uuid,
+        _updates: &[StagingRowUpdateRecord],
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn discard_staged_batch(&self, _workspace_id: Uuid, _batch_id: Uuid) -> AppResult<bool> {
+        Ok(true)
+    }
+
+    async fn find_idempotent_commit_replay(
+        &self,
+        _spec: &IdempotencySpec,
+    ) -> AppResult<Option<CommitBatchResponse>> {
+        Ok(None)
+    }
+
+    async fn commit_batch_atomic(
+        &self,
+        plan: CommitBatchPlan,
+        _idempotency: Option<IdempotencySpec>,
+    ) -> AppResult<CommitBatchResponse> {
+        Ok(CommitBatchResponse {
+            batch_id: plan.batch_id,
+            account_id: plan.target_account_id,
+            auto_created_account: plan.auto_create_account.is_some(),
+            inserted_transactions_count: plan.bulk_inserts.len(),
+            merged_transfers_count: plan.merge_transfers.len(),
+            skipped_rows_count: plan.skipped_rows_count,
+            created_rules_count: plan.learned_rules.len(),
+            updated_cached_balance: plan.statement_ending_balance,
+            statement_ending_balance: plan.statement_ending_balance,
+            balance_discrepancy: Decimal::ZERO,
+            reconciliation_id: plan.reconciliation_id,
+        })
+    }
+
+    async fn delete_expired_staged_batches(&self, _now: OffsetDateTime) -> AppResult<u64> {
+        Ok(0)
     }
 }
 

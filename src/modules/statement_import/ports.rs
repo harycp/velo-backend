@@ -3,25 +3,108 @@
 
 use std::{collections::HashSet, future::Future};
 
-use time::Date;
+use rust_decimal::Decimal;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
     domain::{
-        account::Account,
+        account::{Account, AccountType},
         category::{CategorizationRule, Category},
         common::{GlobalMerchantRule, Institution},
-        statement_import::{ExistingTransactionCandidate, ImportBatch, ImportStagingRow},
+        statement_import::{
+            CommitBatchResponse, ExistingTransactionCandidate, ImportBatch, ImportStagingRow,
+            StagingResolutionAction,
+        },
+        transaction::TransactionType,
         workspace::WorkspaceSettings,
     },
+    modules::transaction::ports::{AccountDelta, IdempotencySpec, LearnedRuleUpsertSpec},
     pkg::{
         cache::{HybridCache, LockGuard},
         error::AppResult,
     },
 };
 
-/// Persistence contract for statement staging & reconciliation lookups.
-pub trait StatementImportStore: Send + Sync {
+/// Single staging row mutation persisted by `update_staging_rows`.
+#[derive(Debug, Clone)]
+pub struct StagingRowUpdateRecord {
+    pub row_id: Uuid,
+    pub proposed_tx_type: TransactionType,
+    pub proposed_category_id: Option<Uuid>,
+    pub proposed_destination_account_id: Option<Uuid>,
+    pub cleaned_description: String,
+    pub notes: Option<String>,
+    pub needs_review: bool,
+    pub resolution_action: StagingResolutionAction,
+    pub save_as_rule: bool,
+}
+
+/// Auto-created account specification executed atomically during `commit_batch_atomic`.
+#[derive(Debug, Clone)]
+pub struct AutoCreateAccountSpec {
+    pub id: Uuid,
+    pub institution_code: String,
+    pub name: String,
+    pub account_type: AccountType,
+    pub account_number_clean: Option<String>,
+    pub account_holder_name: Option<String>,
+    pub opening_balance: Decimal,
+    pub opening_balance_date: Date,
+}
+
+/// Single transaction row inserted via bulk PostgreSQL `UNNEST` in 1 SQL round-trip.
+#[derive(Debug, Clone)]
+pub struct BulkImportTransactionRow {
+    pub id: Uuid,
+    pub tx_type: TransactionType,
+    pub transaction_date: Date,
+    pub posted_date: Option<Date>,
+    pub account_id: Uuid,
+    pub destination_account_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub amount: Decimal,
+    pub fee_amount: Decimal,
+    pub description: String,
+    pub raw_bank_description: String,
+    pub notes: Option<String>,
+    pub needs_category_review: bool,
+    pub is_micro_interest: bool,
+    pub dedup_fingerprint: String,
+}
+
+/// Existing single-leg transaction upgraded in place into a two-legged `TRANSFER` during commit.
+#[derive(Debug, Clone)]
+pub struct MergeTransferUpgradeRow {
+    pub existing_tx_id: Uuid,
+    pub source_account_id: Uuid,
+    pub destination_account_id: Uuid,
+    pub fee_amount: Decimal,
+}
+
+/// Complete atomic commit execution plan passed from `commit_batch` usecase to repository.
+#[derive(Debug, Clone)]
+pub struct CommitBatchPlan {
+    pub workspace_id: Uuid,
+    pub committed_by: Uuid,
+    pub batch_id: Uuid,
+    pub target_account_id: Uuid,
+    pub auto_create_account: Option<AutoCreateAccountSpec>,
+    pub lock_account_ids_sorted: Vec<Uuid>,
+    pub account_deltas: Vec<AccountDelta>,
+    pub bulk_inserts: Vec<BulkImportTransactionRow>,
+    pub merge_transfers: Vec<MergeTransferUpgradeRow>,
+    pub skipped_rows_count: usize,
+    pub learned_rules: Vec<LearnedRuleUpsertSpec>,
+    pub reconciliation_id: Uuid,
+    pub statement_date: Date,
+    pub statement_ending_balance: Decimal,
+    pub now: OffsetDateTime,
+}
+
+/// Persistence contract for statement staging, workbench updates, atomic `UNNEST` commit,
+/// cancellation, and 48-hour expiry cleanup.
+pub trait StatementImportStore: Send + Sync + Clone + 'static {
     fn exists_active_batch_by_sha256(
         &self,
         workspace_id: Uuid,
@@ -80,10 +163,51 @@ pub trait StatementImportStore: Send + Sync {
         batch: &ImportBatch,
         rows: &[ImportStagingRow],
     ) -> impl Future<Output = AppResult<()>> + Send;
+
+    fn find_batch_by_id(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+    ) -> impl Future<Output = AppResult<Option<ImportBatch>>> + Send;
+
+    fn list_staging_rows(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+    ) -> impl Future<Output = AppResult<Vec<ImportStagingRow>>> + Send;
+
+    fn update_staging_rows(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+        updates: &[StagingRowUpdateRecord],
+    ) -> impl Future<Output = AppResult<()>> + Send;
+
+    fn discard_staged_batch(
+        &self,
+        workspace_id: Uuid,
+        batch_id: Uuid,
+    ) -> impl Future<Output = AppResult<bool>> + Send;
+
+    fn find_idempotent_commit_replay(
+        &self,
+        spec: &IdempotencySpec,
+    ) -> impl Future<Output = AppResult<Option<CommitBatchResponse>>> + Send;
+
+    fn commit_batch_atomic(
+        &self,
+        plan: CommitBatchPlan,
+        idempotency: Option<IdempotencySpec>,
+    ) -> impl Future<Output = AppResult<CommitBatchResponse>> + Send;
+
+    fn delete_expired_staged_batches(
+        &self,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = AppResult<u64>> + Send;
 }
 
 /// Distributed lock abstraction for serializing per-workspace statement imports (`lock:import:{ws_id}`).
-pub trait ImportLockProvider: Send + Sync {
+pub trait ImportLockProvider: Send + Sync + Clone + 'static {
     type Guard: Send + Sync;
 
     fn acquire_import_lock(
@@ -99,6 +223,8 @@ pub trait ImportLockProvider: Send + Sync {
 }
 
 /// Production lock adapter backed by Fail-Close Upstash Redis (`HybridCache`).
+/// When Redis L2 is explicitly disabled (e.g. local dev without Redis), falls back to a no-op guard
+/// so local API endpoints work smoothly while production with `REDIS_URL` strictly enforces Fail-Close.
 #[derive(Clone)]
 pub struct HybridCacheLockProvider {
     cache: HybridCache,
@@ -112,13 +238,20 @@ impl HybridCacheLockProvider {
 }
 
 impl ImportLockProvider for HybridCacheLockProvider {
-    type Guard = LockGuard;
+    type Guard = Option<LockGuard>;
 
     async fn acquire_import_lock(&self, lock_key: &str, ttl_secs: u64) -> AppResult<Self::Guard> {
-        self.cache.acquire_lock(lock_key, ttl_secs).await
+        if !self.cache.is_l2_enabled() {
+            return Ok(None);
+        }
+        let guard = self.cache.acquire_lock(lock_key, ttl_secs).await?;
+        Ok(Some(guard))
     }
 
     async fn release_import_lock(&self, guard: &Self::Guard) -> AppResult<()> {
-        self.cache.release_lock(guard).await
+        if let Some(lock) = guard {
+            self.cache.release_lock(lock).await?;
+        }
+        Ok(())
     }
 }

@@ -12,7 +12,7 @@ path = "src/bin/api.rs"
 
 [dependencies]
 argon2 = "0.5"
-axum = { version = "0.8", features = ["macros"] }
+axum = { version = "0.8", features = ["macros", "multipart"] }
 dotenvy = "0.15"
 governor = "0.8"
 hex = "0.4"

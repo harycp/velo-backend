@@ -14,6 +14,12 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use velo_backend::{
     build_app_router_with_infra,
     config::{AppConfig, AppEnv},
+    modules::statement_import::{
+        repository::PostgresStatementImportRepository,
+        usecase::cleanup_expired::{
+            spawn_expired_import_cleanup_job, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS,
+        },
+    },
     AppInfra,
 };
 
@@ -76,6 +82,11 @@ async fn main() -> ExitCode {
         "Finance Backend HTTP server listening"
     );
 
+    let cleanup_repo =
+        PostgresStatementImportRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let cleanup_handle =
+        spawn_expired_import_cleanup_job(cleanup_repo, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS);
+
     let app = build_app_router_with_infra(&cfg, infra);
     let server = axum::serve(
         listener,
@@ -84,9 +95,12 @@ async fn main() -> ExitCode {
     .with_graceful_shutdown(shutdown_signal());
 
     if let Err(err) = server.await {
+        cleanup_handle.abort();
         tracing::error!(error = %err, "HTTP server terminated with fatal error");
         return ExitCode::FAILURE;
     }
+
+    cleanup_handle.abort();
 
     tracing::info!("Finance Backend shut down cleanly");
     ExitCode::SUCCESS
