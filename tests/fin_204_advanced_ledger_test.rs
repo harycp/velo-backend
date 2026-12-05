@@ -888,6 +888,43 @@ async fn live_postgres_fin_204_refund_split_and_reimbursement_e2e() {
     // 1,000,000 - 200,000 + 80,000 = 880,000
     assert_eq!(bal_after, Decimal::new(880_000, 0));
 
+    // 3. Exercise live GET /splits and POST /transactions/refund (including sum_linked_refunds)
+    let get_splits = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/transactions/{split_tx_id}/splits"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_splits.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(get_splits).await["data"]
+            .as_array()
+            .expect("s")
+            .len(),
+        2
+    );
+
+    let live_refund = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/transactions/refund")
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"transactionDate":"2026-10-12","accountId":"{acc_id}","categoryId":"{cat1}","refundOfTransactionId":"{split_tx_id}","amount":"20000","description":"Refund sebagian"}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(live_refund.status(), StatusCode::CREATED);
+
     // Cleanup
     let _ = sqlx::query("DELETE FROM workspaces WHERE id = $1")
         .bind(ws_id)

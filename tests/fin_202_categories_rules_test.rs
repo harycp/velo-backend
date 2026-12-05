@@ -785,6 +785,7 @@ async fn categories_50_30_20_invariants_system_protection_and_workspace_rule_ove
     assert_eq!(del_rule.status(), StatusCode::OK);
 
     let eval_global = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -804,6 +805,212 @@ async fn categories_50_30_20_invariants_system_protection_and_workspace_rule_ove
     assert_eq!(global_json["data"]["source"], "GLOBAL_MERCHANT_DICTIONARY");
     assert_eq!(global_json["data"]["categorySlug"], "makanan_minuman");
     assert_eq!(global_json["data"]["canonicalMerchantName"], "Indomaret");
+
+    // 7. Full Category CRUD edge cases: GET, PATCH (valid + empty no-op + bad color), sub-category + parent-archive guard, rule list & update
+    let get_cat = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_cat.status(), StatusCode::OK);
+
+    let bad_color = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(r##"{"colorHex":"#ZZZZZZ"}"##))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(bad_color.status(), StatusCode::BAD_REQUEST);
+
+    let empty_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{}"#))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(empty_patch.status(), StatusCode::BAD_REQUEST);
+
+    let ok_patch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r##"{"name":"Jajan & Kopi","budgetGroup":"WANTS","iconSlug":"coffee","colorHex":"#AA5500","sortOrder":40}"##,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(ok_patch.status(), StatusCode::OK);
+
+    // Create sub-category under custom_cat_id -> blocks parent archive (409); archiving child first succeeds!
+    let sub_cat = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/categories")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"parentId":"{custom_cat_id}","name":"Kopi Susu","kind":"EXPENSE","budgetGroup":"WANTS"}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(sub_cat.status(), StatusCode::CREATED);
+    let sub_cat_id = read_json(sub_cat).await["data"]["id"]
+        .as_str()
+        .expect("sid")
+        .to_string();
+
+    // 3rd-level grandchild rejected (400) & parent-uncategorized rejected (400)
+    let grandchild = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/categories")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"parentId":"{sub_cat_id}","name":"Es Kopi","kind":"EXPENSE","budgetGroup":"WANTS"}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(grandchild.status(), StatusCode::BAD_REQUEST);
+
+    let parent_archive_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(parent_archive_blocked.status(), StatusCode::CONFLICT);
+
+    // Rule create -> list -> PATCH -> delete
+    let rule_2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/categorization-rules")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"matchOperator":"STARTS_WITH","pattern":"KOPKEN","targetCategoryId":"{sub_cat_id}"}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(rule_2.status(), StatusCode::CREATED);
+    let rule_2_id = read_json(rule_2).await["data"]["id"]
+        .as_str()
+        .expect("r2")
+        .to_string();
+
+    let list_rules = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/categorization-rules")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_rules.status(), StatusCode::OK);
+
+    let patch_rule = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categorization-rules/{rule_2_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"priority":5,"matchOperator":"EXACT","pattern":"KOPKEN JKT","direction":"OUTGOING","canonicalMerchantName":"Kopi Kenangan","targetCategoryId":"{custom_cat_id}","isActive":false}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_rule.status(), StatusCode::OK);
+
+    let archive_sub = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/categories/{sub_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(archive_sub.status(), StatusCode::OK);
+
+    let archive_parent = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/categories/{custom_cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(archive_parent.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -927,6 +1134,7 @@ async fn live_postgres_fin_202_categories_and_real_global_merchant_evaluation_e2
         .expect("id");
 
     let del_uncat = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("DELETE")
@@ -942,6 +1150,140 @@ async fn live_postgres_fin_202_categories_and_real_global_merchant_evaluation_e2
         read_json(del_uncat).await["status"],
         "PROTECTED_SYSTEM_CATEGORY"
     );
+
+    // 3. Exercise full live Postgres Category & CategorizationRule CRUD
+    let created_cat = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/categories")
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r##"{"name":"Langganan Cloud","kind":"EXPENSE","budgetGroup":"WANTS","iconSlug":"cloud","colorHex":"#112233"}"##,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(created_cat.status(), StatusCode::CREATED);
+    let cat_id = read_json(created_cat).await["data"]["id"]
+        .as_str()
+        .expect("cid")
+        .to_string();
+
+    let get_c = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/categories/{cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_c.status(), StatusCode::OK);
+
+    let patch_c = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categories/{cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r##"{"name":"Cloud & Hosting","colorHex":"#445566"}"##,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_c.status(), StatusCode::OK);
+
+    let create_r = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/categorization-rules")
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"priority":15,"matchOperator":"CONTAINS","pattern":"DIGITALOCEAN","direction":"OUTGOING","canonicalMerchantName":"DigitalOcean","targetCategoryId":"{cat_id}"}}"#
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(create_r.status(), StatusCode::CREATED);
+    let rule_id = read_json(create_r).await["data"]["id"]
+        .as_str()
+        .expect("rid")
+        .to_string();
+
+    let list_r = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/categorization-rules")
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_r.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(list_r).await["data"].as_array().expect("a").len(),
+        1
+    );
+
+    let patch_r = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/categorization-rules/{rule_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"priority":12,"canonicalMerchantName":"DigitalOcean Cloud"}"#,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_r.status(), StatusCode::OK);
+
+    let del_r = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/categorization-rules/{rule_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(del_r.status(), StatusCode::OK);
+
+    let del_c = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/categories/{cat_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(del_c.status(), StatusCode::OK);
 
     // Cleanup
     let _ = sqlx::query("DELETE FROM workspaces WHERE id = $1")

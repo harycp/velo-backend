@@ -868,6 +868,52 @@ async fn live_postgres_fin_201_accounts_pockets_duplicate_and_reconcile_e2e() {
     assert_eq!(rec.status(), StatusCode::CREATED);
     assert_eq!(read_json(rec).await["data"]["isMatched"], true);
 
+    let list_accs = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/accounts")
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_accs.status(), StatusCode::OK);
+
+    let get_acc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/accounts/{seabank_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_acc.status(), StatusCode::OK);
+
+    let list_recs = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/accounts/{seabank_id}/reconciliations"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_recs.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(list_recs).await["data"]
+            .as_array()
+            .expect("a")
+            .len(),
+        1
+    );
+
     // 3. Update & archive account
     let upd = app
         .clone()

@@ -27,7 +27,8 @@ use finance_backend::{
         category::CategoryKind,
         common::WorkspaceRole,
         transaction::{
-            AdjustmentDirection, Transaction, TransactionSplit, TransactionStatus, TransactionType,
+            AdjustmentDirection, Transaction, TransactionSource, TransactionSplit,
+            TransactionStatus, TransactionType,
         },
     },
     modules::transaction::{
@@ -529,6 +530,148 @@ fn balance_calculator_guarantees_sorted_lock_order_and_exact_transfer_fee_math()
         plan_create(&adj_inflow).deltas[0].delta,
         Decimal::new(12_500, 0)
     );
+
+    // Exercise domain enum parsing & as_str helpers
+    assert_eq!(
+        TransactionType::parse("INCOME"),
+        Some(TransactionType::Income)
+    );
+    assert_eq!(
+        TransactionType::parse("EXPENSE"),
+        Some(TransactionType::Expense)
+    );
+    assert_eq!(
+        TransactionType::parse("TRANSFER"),
+        Some(TransactionType::Transfer)
+    );
+    assert_eq!(
+        TransactionType::parse("REFUND"),
+        Some(TransactionType::Refund)
+    );
+    assert_eq!(
+        TransactionType::parse("BALANCE_ADJUSTMENT"),
+        Some(TransactionType::BalanceAdjustment)
+    );
+    assert_eq!(TransactionType::parse("INVALID"), None);
+
+    assert_eq!(
+        TransactionStatus::parse("COMPLETED"),
+        Some(TransactionStatus::Completed)
+    );
+    assert_eq!(
+        TransactionStatus::parse("PENDING"),
+        Some(TransactionStatus::Pending)
+    );
+    assert_eq!(
+        TransactionStatus::parse("VOIDED"),
+        Some(TransactionStatus::Voided)
+    );
+    assert_eq!(TransactionStatus::parse("NOPE"), None);
+
+    assert_eq!(
+        AdjustmentDirection::parse("INFLOW"),
+        Some(AdjustmentDirection::Inflow)
+    );
+    assert_eq!(
+        AdjustmentDirection::parse("OUTFLOW"),
+        Some(AdjustmentDirection::Outflow)
+    );
+    assert_eq!(AdjustmentDirection::parse("BAD"), None);
+
+    assert_eq!(
+        TransactionSource::parse("MANUAL"),
+        Some(TransactionSource::Manual)
+    );
+    assert_eq!(
+        TransactionSource::parse("STATEMENT_IMPORT"),
+        Some(TransactionSource::StatementImport)
+    );
+    assert_eq!(
+        TransactionSource::parse("RECURRING_BILL"),
+        Some(TransactionSource::RecurringBill)
+    );
+    assert_eq!(
+        TransactionSource::parse("INVESTMENT"),
+        Some(TransactionSource::Investment)
+    );
+    assert_eq!(TransactionSource::parse("UNKNOWN"), None);
+    assert_eq!(
+        TransactionSource::StatementImport.as_str(),
+        "STATEMENT_IMPORT"
+    );
+    assert_eq!(TransactionSource::RecurringBill.as_str(), "RECURRING_BILL");
+    assert_eq!(TransactionSource::Investment.as_str(), "INVESTMENT");
+
+    // Exercise domain enum parsing & as_str helpers
+    assert_eq!(
+        TransactionType::parse("INCOME"),
+        Some(TransactionType::Income)
+    );
+    assert_eq!(
+        TransactionType::parse("EXPENSE"),
+        Some(TransactionType::Expense)
+    );
+    assert_eq!(
+        TransactionType::parse("TRANSFER"),
+        Some(TransactionType::Transfer)
+    );
+    assert_eq!(
+        TransactionType::parse("REFUND"),
+        Some(TransactionType::Refund)
+    );
+    assert_eq!(
+        TransactionType::parse("BALANCE_ADJUSTMENT"),
+        Some(TransactionType::BalanceAdjustment)
+    );
+    assert_eq!(TransactionType::parse("INVALID"), None);
+
+    assert_eq!(
+        TransactionStatus::parse("COMPLETED"),
+        Some(TransactionStatus::Completed)
+    );
+    assert_eq!(
+        TransactionStatus::parse("PENDING"),
+        Some(TransactionStatus::Pending)
+    );
+    assert_eq!(
+        TransactionStatus::parse("VOIDED"),
+        Some(TransactionStatus::Voided)
+    );
+    assert_eq!(TransactionStatus::parse("NOPE"), None);
+
+    assert_eq!(
+        AdjustmentDirection::parse("INFLOW"),
+        Some(AdjustmentDirection::Inflow)
+    );
+    assert_eq!(
+        AdjustmentDirection::parse("OUTFLOW"),
+        Some(AdjustmentDirection::Outflow)
+    );
+    assert_eq!(AdjustmentDirection::parse("BAD"), None);
+
+    assert_eq!(
+        TransactionSource::parse("MANUAL"),
+        Some(TransactionSource::Manual)
+    );
+    assert_eq!(
+        TransactionSource::parse("STATEMENT_IMPORT"),
+        Some(TransactionSource::StatementImport)
+    );
+    assert_eq!(
+        TransactionSource::parse("RECURRING_BILL"),
+        Some(TransactionSource::RecurringBill)
+    );
+    assert_eq!(
+        TransactionSource::parse("INVESTMENT"),
+        Some(TransactionSource::Investment)
+    );
+    assert_eq!(TransactionSource::parse("UNKNOWN"), None);
+    assert_eq!(
+        TransactionSource::StatementImport.as_str(),
+        "STATEMENT_IMPORT"
+    );
+    assert_eq!(TransactionSource::RecurringBill.as_str(), "RECURRING_BILL");
+    assert_eq!(TransactionSource::Investment.as_str(), "INVESTMENT");
 }
 
 #[tokio::test]
@@ -588,6 +731,49 @@ async fn ledger_full_lifecycle_type_conversion_idempotency_and_balance_consisten
         .await
         .expect("resp");
     assert_eq!(zero_amt.status(), StatusCode::BAD_REQUEST);
+
+    for bad_body in [
+        format!(
+            r#"{{"txType":"TRANSFER","transactionDate":"2026-10-15","accountId":"{seabank}","amount":"5000","description":"No dst"}}"#
+        ),
+        format!(
+            r#"{{"txType":"TRANSFER","transactionDate":"2026-10-15","accountId":"{seabank}","destinationAccountId":"{bca}","amount":"5000","feeAmount":"-10","description":"Neg fee"}}"#
+        ),
+        format!(
+            r#"{{"txType":"TRANSFER","transactionDate":"2026-10-15","accountId":"{seabank}","destinationAccountId":"{bca}","amount":"5000","adjustmentDirection":"INFLOW","description":"Bad adj"}}"#
+        ),
+        format!(
+            r#"{{"txType":"TRANSFER","transactionDate":"2026-10-15","accountId":"{seabank}","destinationAccountId":"{bca}","amount":"5000","feeAmount":"1000","feeCategoryId":"{inc_cat}","description":"Wrong fee cat"}}"#
+        ),
+        format!(
+            r#"{{"txType":"EXPENSE","transactionDate":"2026-10-15","accountId":"{seabank}","destinationAccountId":"{bca}","amount":"5000","description":"Unexpected dst"}}"#
+        ),
+        format!(
+            r#"{{"txType":"EXPENSE","transactionDate":"2026-10-15","accountId":"{seabank}","amount":"5000","feeAmount":"500","description":"Unexpected fee"}}"#
+        ),
+        format!(
+            r#"{{"txType":"EXPENSE","transactionDate":"2026-10-15","accountId":"{seabank}","categoryId":"{inc_cat}","amount":"5000","description":"Kind mismatch"}}"#
+        ),
+        format!(
+            r#"{{"txType":"BALANCE_ADJUSTMENT","transactionDate":"2026-10-15","accountId":"{seabank}","amount":"5000","description":"Missing adj dir"}}"#
+        ),
+    ] {
+        let r = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/transactions")
+                    .header(AUTHORIZATION, format!("Bearer {owner_jwt}"))
+                    .header(HEADER_WORKSPACE_ID, ws_id.to_string())
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(bad_body))
+                    .expect("r"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
 
     let viewer_denied = app
         .clone()
@@ -995,6 +1181,82 @@ async fn live_postgres_fin_203_concurrent_bidirectional_transfers_no_deadlock_an
             .await
             .expect("bal a mid");
     assert_eq!(bal_a_mid, Decimal::new(990_000, 0));
+
+    // Verify GET & PATCH transaction in live PostgreSQL before soft-delete
+    let get_tx = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/transactions/{tx_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_tx.status(), StatusCode::OK);
+
+    let patch_tx = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/transactions/{tx_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"amount":"15000","description":"Kopi + Roti"}"#,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_tx.status(), StatusCode::OK);
+    let bal_a_patched: Decimal =
+        sqlx::query_scalar("SELECT cached_balance FROM accounts WHERE id = $1")
+            .bind(acc_a)
+            .fetch_one(&pool)
+            .await
+            .expect("bal a patched");
+    assert_eq!(bal_a_patched, Decimal::new(980_000, 0));
+
+    // Verify GET & PATCH transaction in live PostgreSQL before soft-delete
+    let get_tx = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/transactions/{tx_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_tx.status(), StatusCode::OK);
+
+    let patch_tx = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/transactions/{tx_id}"))
+                .header(AUTHORIZATION, format!("Bearer {at}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"amount":"15000","description":"Kopi + Roti"}"#,
+                ))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_tx.status(), StatusCode::OK);
+    let bal_a_patched: Decimal =
+        sqlx::query_scalar("SELECT cached_balance FROM accounts WHERE id = $1")
+            .bind(acc_a)
+            .fetch_one(&pool)
+            .await
+            .expect("bal a patched");
+    assert_eq!(bal_a_patched, Decimal::new(980_000, 0));
 
     // Soft-delete restores bal_a back to 995,000
     let del = app

@@ -25,7 +25,8 @@ pub struct DefaultCategorySeed {
 }
 
 impl DefaultCategorySeed {
-    const fn new(
+    #[must_use]
+    pub const fn new(
         slug: &'static str,
         name: &'static str,
         kind: &'static str,
@@ -43,15 +44,18 @@ impl DefaultCategorySeed {
         }
     }
 
-    const fn income(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+    #[must_use]
+    pub const fn income(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
         Self::new(slug, name, "INCOME", None, false, sort_order)
     }
 
-    const fn needs(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+    #[must_use]
+    pub const fn needs(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
         Self::new(slug, name, "EXPENSE", Some("NEEDS"), false, sort_order)
     }
 
-    const fn debt(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+    #[must_use]
+    pub const fn debt(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
         Self::new(
             slug,
             name,
@@ -62,11 +66,13 @@ impl DefaultCategorySeed {
         )
     }
 
-    const fn wants(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+    #[must_use]
+    pub const fn wants(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
         Self::new(slug, name, "EXPENSE", Some("WANTS"), false, sort_order)
     }
 
-    const fn uncategorized(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+    #[must_use]
+    pub const fn uncategorized(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
         Self::new(slug, name, "EXPENSE", Some("WANTS"), true, sort_order)
     }
 }

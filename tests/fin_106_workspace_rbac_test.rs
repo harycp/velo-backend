@@ -1122,7 +1122,94 @@ async fn live_postgres_fin_106_workspace_rbac_and_settings_e2e() {
         .expect("resp");
     assert_eq!(editor_ok.status(), StatusCode::OK);
 
-    // 4. Archive secondary workspace cleanly
+    // 4. Exercise remaining live Postgres workspace repository endpoints (list, get, patch, members, remove)
+    let list_ws = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/workspaces")
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_ws.status(), StatusCode::OK);
+
+    let get_cur = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/workspaces/current")
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .header(HEADER_WORKSPACE_ID, hh_ws.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_cur.status(), StatusCode::OK);
+
+    let patch_ws = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri("/api/v1/workspaces/current")
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .header(HEADER_WORKSPACE_ID, hh_ws.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"name":"Rumah Tangga Baru"}"#))
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_ws.status(), StatusCode::OK);
+
+    let get_set = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/workspaces/current/settings")
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .header(HEADER_WORKSPACE_ID, hh_ws.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(get_set.status(), StatusCode::OK);
+
+    let list_mem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/workspaces/current/members")
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .header(HEADER_WORKSPACE_ID, hh_ws.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_mem.status(), StatusCode::OK);
+
+    let rem_mem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/workspaces/current/members/{viewer_uid}"))
+                .header(AUTHORIZATION, format!("Bearer {owner_at}"))
+                .header(HEADER_WORKSPACE_ID, hh_ws.to_string())
+                .body(Body::empty())
+                .expect("r"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(rem_mem.status(), StatusCode::OK);
+
+    // 5. Archive secondary workspace cleanly
     let archive = app
         .oneshot(
             Request::builder()

@@ -28,8 +28,8 @@ use finance_backend::{
     modules::auth::{
         handler::http::routes as auth_routes,
         ports::{
-            AuthStore, NewRegistrationBundle, NewSessionRecord, SessionLookupRecord,
-            UserAuthRecord, STANDARD_CATEGORY_SEEDS,
+            AuthStore, DefaultCategorySeed, NewRegistrationBundle, NewSessionRecord,
+            SessionLookupRecord, UserAuthRecord, STANDARD_CATEGORY_SEEDS,
         },
         usecase::AuthUsecase,
     },
@@ -363,6 +363,20 @@ async fn security_primitives_argon2id_jwt_and_opaque_refresh_tokens() {
     assert_eq!(sha256_hex(&raw1), hash1);
     assert_ne!(raw1, raw2);
     assert_ne!(hash1, hash2);
+
+    // Exercise DefaultCategorySeed constructors at runtime so llvm-cov tracks every constructor
+    let runtime_seeds = [
+        DefaultCategorySeed::income("s1", "Inc", 1),
+        DefaultCategorySeed::needs("s2", "Needs", 2),
+        DefaultCategorySeed::debt("s3", "Debt", 3),
+        DefaultCategorySeed::wants("s4", "Wants", 4),
+        DefaultCategorySeed::uncategorized("s5", "Uncat", 99),
+    ];
+    assert_eq!(runtime_seeds[0].kind, "INCOME");
+    assert_eq!(runtime_seeds[1].budget_group, Some("NEEDS"));
+    assert_eq!(runtime_seeds[2].budget_group, Some("DEBT_SERVICE"));
+    assert_eq!(runtime_seeds[3].budget_group, Some("WANTS"));
+    assert!(runtime_seeds[4].is_uncategorized_bucket);
 }
 
 #[tokio::test]
