@@ -14,6 +14,18 @@ pub const MAX_JSON_BODY_BYTES: usize = 256 * 1024;
 /// Maximum bank statement upload size enforced at transport perimeter (10 MiB).
 pub const MAX_STATEMENT_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
+/// Maximum PDF pages accepted by the Zero-Retention statement extractor.
+pub const MAX_STATEMENT_PDF_PAGES: usize = 100;
+
+/// Maximum decompressed content stream bytes allowed per PDF page (zip-bomb defense).
+pub const MAX_PDF_PAGE_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default TTL for staged statement import batches before automatic cleanup (48 hours).
+pub const IMPORT_BATCH_TTL_HOURS: i64 = 48;
+
+/// Upstash distributed lock prefix for per-workspace statement imports.
+pub const CACHE_PREFIX_IMPORT_LOCK: &str = "lock:import:";
+
 /// Default L1 in-memory per-IP rate limit (requests per minute). Costs 0 Redis commands.
 pub const DEFAULT_RATE_LIMIT_PER_MINUTE: u32 = 120;
 

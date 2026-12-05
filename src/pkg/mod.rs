@@ -4,6 +4,7 @@ pub mod database;
 pub mod error;
 pub mod mailer;
 pub mod middleware;
+pub mod parser;
 pub mod response;
 pub mod security;
 pub mod time;
