@@ -24,173 +24,80 @@ pub struct DefaultCategorySeed {
     pub sort_order: i16,
 }
 
+impl DefaultCategorySeed {
+    const fn new(
+        slug: &'static str,
+        name: &'static str,
+        kind: &'static str,
+        budget_group: Option<&'static str>,
+        is_uncategorized_bucket: bool,
+        sort_order: i16,
+    ) -> Self {
+        Self {
+            slug,
+            name,
+            kind,
+            budget_group,
+            is_uncategorized_bucket,
+            sort_order,
+        }
+    }
+
+    const fn income(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+        Self::new(slug, name, "INCOME", None, false, sort_order)
+    }
+
+    const fn needs(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+        Self::new(slug, name, "EXPENSE", Some("NEEDS"), false, sort_order)
+    }
+
+    const fn debt(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+        Self::new(
+            slug,
+            name,
+            "EXPENSE",
+            Some("DEBT_SERVICE"),
+            false,
+            sort_order,
+        )
+    }
+
+    const fn wants(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+        Self::new(slug, name, "EXPENSE", Some("WANTS"), false, sort_order)
+    }
+
+    const fn uncategorized(slug: &'static str, name: &'static str, sort_order: i16) -> Self {
+        Self::new(slug, name, "EXPENSE", Some("WANTS"), true, sort_order)
+    }
+}
+
 /// 19 standard categories from the Excel Sheet-09 blueprint + 1 protected Uncategorized inbox bucket.
 pub const STANDARD_CATEGORY_SEEDS: &[DefaultCategorySeed] = &[
     // 5 Income Categories
-    DefaultCategorySeed {
-        slug: "gaji",
-        name: "Gaji",
-        kind: "INCOME",
-        budget_group: None,
-        is_uncategorized_bucket: false,
-        sort_order: 1,
-    },
-    DefaultCategorySeed {
-        slug: "bonus_thr",
-        name: "Bonus & THR",
-        kind: "INCOME",
-        budget_group: None,
-        is_uncategorized_bucket: false,
-        sort_order: 2,
-    },
-    DefaultCategorySeed {
-        slug: "freelance_usaha",
-        name: "Freelance & Usaha",
-        kind: "INCOME",
-        budget_group: None,
-        is_uncategorized_bucket: false,
-        sort_order: 3,
-    },
-    DefaultCategorySeed {
-        slug: "dividen_bunga",
-        name: "Dividen & Bunga",
-        kind: "INCOME",
-        budget_group: None,
-        is_uncategorized_bucket: false,
-        sort_order: 4,
-    },
-    DefaultCategorySeed {
-        slug: "pendapatan_lain",
-        name: "Pendapatan Lain",
-        kind: "INCOME",
-        budget_group: None,
-        is_uncategorized_bucket: false,
-        sort_order: 5,
-    },
+    DefaultCategorySeed::income("gaji", "Gaji", 1),
+    DefaultCategorySeed::income("bonus_thr", "Bonus & THR", 2),
+    DefaultCategorySeed::income("freelance_usaha", "Freelance & Usaha", 3),
+    DefaultCategorySeed::income("dividen_bunga", "Dividen & Bunga", 4),
+    DefaultCategorySeed::income("pendapatan_lain", "Pendapatan Lain", 5),
     // 8 Needs Expense Categories
-    DefaultCategorySeed {
-        slug: "makanan_minuman",
-        name: "Makanan & Minuman",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 10,
-    },
-    DefaultCategorySeed {
-        slug: "transportasi",
-        name: "Transportasi",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 11,
-    },
-    DefaultCategorySeed {
-        slug: "tempat_tinggal",
-        name: "Tempat Tinggal",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 12,
-    },
-    DefaultCategorySeed {
-        slug: "tagihan_utilitas",
-        name: "Tagihan & Utilitas",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 13,
-    },
-    DefaultCategorySeed {
-        slug: "kesehatan_kebugaran",
-        name: "Kesehatan & Kebugaran",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 14,
-    },
-    DefaultCategorySeed {
-        slug: "pendidikan",
-        name: "Pendidikan",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 15,
-    },
-    DefaultCategorySeed {
-        slug: "asuransi_proteksi",
-        name: "Asuransi & Proteksi",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 16,
-    },
-    DefaultCategorySeed {
-        slug: "zakat_donasi_sosial",
-        name: "Zakat, Donasi & Sosial",
-        kind: "EXPENSE",
-        budget_group: Some("NEEDS"),
-        is_uncategorized_bucket: false,
-        sort_order: 17,
-    },
+    DefaultCategorySeed::needs("makanan_minuman", "Makanan & Minuman", 10),
+    DefaultCategorySeed::needs("transportasi", "Transportasi", 11),
+    DefaultCategorySeed::needs("tempat_tinggal", "Tempat Tinggal", 12),
+    DefaultCategorySeed::needs("tagihan_utilitas", "Tagihan & Utilitas", 13),
+    DefaultCategorySeed::needs("kesehatan_kebugaran", "Kesehatan & Kebugaran", 14),
+    DefaultCategorySeed::needs("pendidikan", "Pendidikan", 15),
+    DefaultCategorySeed::needs("asuransi_proteksi", "Asuransi & Proteksi", 16),
+    DefaultCategorySeed::needs("zakat_donasi_sosial", "Zakat, Donasi & Sosial", 17),
     // 1 Debt Service Expense Category
-    DefaultCategorySeed {
-        slug: "cicilan_utang",
-        name: "Cicilan & Utang",
-        kind: "EXPENSE",
-        budget_group: Some("DEBT_SERVICE"),
-        is_uncategorized_bucket: false,
-        sort_order: 20,
-    },
+    DefaultCategorySeed::debt("cicilan_utang", "Cicilan & Utang", 20),
     // 5 Wants Expense Categories
-    DefaultCategorySeed {
-        slug: "makan_luar_kafe",
-        name: "Makan di Luar & Kafe",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: false,
-        sort_order: 30,
-    },
-    DefaultCategorySeed {
-        slug: "hiburan_langganan",
-        name: "Hiburan & Langganan",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: false,
-        sort_order: 31,
-    },
-    DefaultCategorySeed {
-        slug: "belanja_gaya_hidup",
-        name: "Belanja & Gaya Hidup",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: false,
-        sort_order: 32,
-    },
-    DefaultCategorySeed {
-        slug: "liburan_perjalanan",
-        name: "Liburan & Perjalanan",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: false,
-        sort_order: 33,
-    },
-    DefaultCategorySeed {
-        slug: "lain_lain",
-        name: "Lain-lain",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: false,
-        sort_order: 34,
-    },
+    DefaultCategorySeed::wants("makan_luar_kafe", "Makan di Luar & Kafe", 30),
+    DefaultCategorySeed::wants("hiburan_langganan", "Hiburan & Langganan", 31),
+    DefaultCategorySeed::wants("belanja_gaya_hidup", "Belanja & Gaya Hidup", 32),
+    DefaultCategorySeed::wants("liburan_perjalanan", "Liburan & Perjalanan", 33),
+    DefaultCategorySeed::wants("lain_lain", "Lain-lain", 34),
     // 1 Protected System Bucket for Flexible Bank Statement Import Staging
-    DefaultCategorySeed {
-        slug: "uncategorized",
-        name: "Belum Dikategorikan",
-        kind: "EXPENSE",
-        budget_group: Some("WANTS"),
-        is_uncategorized_bucket: true,
-        sort_order: 99,
-    },
+    DefaultCategorySeed::uncategorized("uncategorized", "Belum Dikategorikan", 99),
 ];
 
 #[derive(Debug, Clone)]
