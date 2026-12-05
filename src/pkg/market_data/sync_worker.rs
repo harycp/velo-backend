@@ -18,6 +18,7 @@ use crate::domain::investment::{MarketProvider, MarketTickerQuote};
 use crate::pkg::cache::HybridCache;
 use crate::pkg::constants::{
     CACHE_KEY_MARKET_PRICES_SNAPSHOT, CANONICAL_FX_USDIDR_SYMBOL, MARKET_PRICES_CACHE_TTL_SECS,
+    MARKET_PRICES_L1_TTL_SECS,
 };
 use crate::pkg::database::map_sqlx_error;
 use crate::pkg::error::{AppError, AppResult};
@@ -281,9 +282,10 @@ impl<S: MarketTickerStore, F: MarketPriceFetcher> MarketPriceSyncService<S, F> {
             quotes: quote_map,
         };
         self.cache
-            .set_cached_json(
+            .set_cached_json_split_ttl(
                 CACHE_KEY_MARKET_PRICES_SNAPSHOT,
                 &snapshot,
+                MARKET_PRICES_L1_TTL_SECS,
                 MARKET_PRICES_CACHE_TTL_SECS,
             )
             .await;

@@ -64,13 +64,25 @@ impl HybridCache {
 
     /// Writes JSON into both L1 and L2 (Fail-Open if L2 is unavailable or timed out).
     pub async fn set_cached_json<T: Serialize>(&self, key: &str, value: &T, ttl_secs: u64) {
+        self.set_cached_json_split_ttl(key, value, ttl_secs, ttl_secs)
+            .await;
+    }
+
+    /// Writes JSON with distinct TTLs for L1 RAM vs L2 Upstash (e.g. 5m L1 + 45m L2 for market prices).
+    pub async fn set_cached_json_split_ttl<T: Serialize>(
+        &self,
+        key: &str,
+        value: &T,
+        l1_ttl_secs: u64,
+        l2_ttl_secs: u64,
+    ) {
         let Ok(json) = serde_json::to_string(value) else {
             tracing::warn!(cache_key = %key, "Failed to serialize value for cache");
             return;
         };
 
-        self.l1.set_str(key, json.clone(), ttl_secs).await;
-        self.l2.set_str_ex(key, &json, ttl_secs).await;
+        self.l1.set_str(key, json.clone(), l1_ttl_secs).await;
+        self.l2.set_str_ex(key, &json, l2_ttl_secs).await;
     }
 
     pub async fn invalidate(&self, key: &str) {

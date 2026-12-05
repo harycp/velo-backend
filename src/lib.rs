@@ -31,6 +31,10 @@ use crate::{
             handler::http::routes as account_routes, repository::PostgresAccountRepository,
             usecase::AccountUsecase,
         },
+        analytics::{
+            handler::http::routes as analytics_routes, repository::PostgresAnalyticsRepository,
+            usecase::AnalyticsUsecase,
+        },
         auth::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
@@ -46,6 +50,10 @@ use crate::{
         category::{
             handler::http::routes as category_routes, repository::PostgresCategoryRepository,
             usecase::CategoryUsecase,
+        },
+        diagnostic::{
+            handler::http::routes as diagnostic_routes, repository::PostgresDiagnosticRepository,
+            usecase::DiagnosticUsecase,
         },
         goal::{
             handler::http::routes as goal_routes, repository::PostgresGoalRepository,
@@ -217,8 +225,27 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         PostgresInvestmentRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let investment_usecase = InvestmentUsecase::new(investment_repo, infra.cache.clone());
 
-    let net_worth_repo = PostgresNetWorthRepository::new(infra.db_pool, infra.tx_manager);
+    let net_worth_repo =
+        PostgresNetWorthRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
     let net_worth_usecase = NetWorthUsecase::new(net_worth_repo, infra.cache);
+
+    let analytics_repo =
+        PostgresAnalyticsRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let analytics_usecase = AnalyticsUsecase::new(
+        analytics_repo,
+        bill_usecase.clone(),
+        goal_usecase.clone(),
+        investment_usecase.clone(),
+        net_worth_usecase.clone(),
+    );
+
+    let diagnostic_repo = PostgresDiagnosticRepository::new(infra.db_pool);
+    let diagnostic_usecase = DiagnosticUsecase::new(
+        diagnostic_repo,
+        budget_usecase.clone(),
+        bill_usecase.clone(),
+        goal_usecase.clone(),
+    );
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -303,6 +330,16 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         ))
         .merge(net_worth_routes(
             net_worth_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(analytics_routes(
+            analytics_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(diagnostic_routes(
+            diagnostic_usecase,
             auth_guard,
             workspace_guard,
         ))

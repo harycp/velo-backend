@@ -1,8 +1,10 @@
 pub mod account;
+pub mod analytics;
 pub mod auth;
 pub mod bill;
 pub mod budget;
 pub mod category;
+pub mod diagnostic;
 pub mod goal;
 pub mod investment;
 pub mod net_worth;

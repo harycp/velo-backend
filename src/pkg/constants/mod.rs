@@ -113,7 +113,10 @@ pub const SHADOW_SUBSCRIPTION_LOOKBACK_DAYS: i64 = 185;
 /// Single shared L1/L2 JSON snapshot cache key for all public market ticker prices (1 Redis key total).
 pub const CACHE_KEY_MARKET_PRICES_SNAPSHOT: &str = "market:prices:snapshot";
 
-/// TTL for cached market price snapshot (45 minutes — outlives the 30-minute refresh cycle).
+/// L1 in-process RAM TTL for market price snapshot (5 minutes — ensures multi-instance freshness).
+pub const MARKET_PRICES_L1_TTL_SECS: u64 = 5 * 60;
+
+/// L2 Upstash Redis TTL for market price snapshot (45 minutes — outlives the 30-minute refresh cycle).
 pub const MARKET_PRICES_CACHE_TTL_SECS: u64 = 45 * 60;
 
 /// Background market price sync worker cadence (30 minutes).
