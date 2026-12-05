@@ -51,7 +51,7 @@ pub struct User {
     pub email: String,
     pub full_name: String,
     pub avatar_public_id: Option<String>,
-    #[serde(with = "time::serde::rfc3339::option")]
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub email_verified_at: Option<OffsetDateTime>,
     pub is_active: bool,
     #[serde(with = "time::serde::rfc3339")]
@@ -70,7 +70,7 @@ pub struct UserSession {
     pub ip_address: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339::option")]
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub revoked_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,

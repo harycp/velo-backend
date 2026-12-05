@@ -179,6 +179,16 @@ fn auth_domain_platform_redaction_and_dto_validation() {
     assert!(user_json["createdAt"].is_string());
     assert!(user_json["emailVerifiedAt"].is_string());
 
+    // Ensure omitting optional RFC3339 fields deserializes cleanly to None (`#[serde(default)]`)
+    let mut user_without_verified = user_json.clone();
+    user_without_verified
+        .as_object_mut()
+        .expect("object")
+        .remove("emailVerifiedAt");
+    let parsed_user: User =
+        serde_json::from_value(user_without_verified).expect("deserialize missing emailVerifiedAt");
+    assert!(parsed_user.email_verified_at.is_none());
+
     let session = UserSession {
         id: Uuid::now_v7(),
         user_id: user.id,

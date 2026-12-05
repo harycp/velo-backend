@@ -73,7 +73,7 @@ pub struct Workspace {
     pub base_currency: String,
     pub timezone: String,
     pub created_by: Uuid,
-    #[serde(with = "time::serde::rfc3339::option")]
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub archived_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
