@@ -717,38 +717,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
-name = "finance-backend"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "axum",
- "dotenvy",
- "governor",
- "hex",
- "jsonwebtoken",
- "lettre",
- "lopdf",
- "moka",
- "rand 0.8.8",
- "redis",
- "reqwest",
- "rust_decimal",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "time",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "validator",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3199,6 +3167,38 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "velo-backend"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "dotenvy",
+ "governor",
+ "hex",
+ "jsonwebtoken",
+ "lettre",
+ "lopdf",
+ "moka",
+ "rand 0.8.8",
+ "redis",
+ "reqwest",
+ "rust_decimal",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "validator",
+]
 
 [[package]]
 name = "version_check"

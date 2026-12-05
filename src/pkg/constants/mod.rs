@@ -4,7 +4,7 @@ pub const HEADER_CORRELATION_ID: &str = "x-correlation-id";
 pub const HEADER_WORKSPACE_ID: &str = "x-workspace-id";
 pub const HEADER_IDEMPOTENCY_KEY: &str = "idempotency-key";
 
-pub const DEFAULT_APP_NAME: &str = "finance-backend";
+pub const DEFAULT_APP_NAME: &str = "velo-backend";
 pub const DEFAULT_HTTP_HOST: &str = "127.0.0.1";
 pub const DEFAULT_HTTP_PORT: u16 = 8080;
 

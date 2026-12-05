@@ -20,7 +20,15 @@ use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
 };
-use finance_backend::{
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+};
+use tower::ServiceExt;
+use uuid::Uuid;
+use velo_backend::{
     build_app_router, build_app_router_with_infra,
     config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     pkg::{
@@ -33,14 +41,6 @@ use finance_backend::{
     },
     AppInfra,
 };
-use secrecy::SecretString;
-use serde::{Deserialize, Serialize};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
-};
-use tower::ServiceExt;
-use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SampleTickerPayload {

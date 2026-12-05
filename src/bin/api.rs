@@ -9,13 +9,13 @@
 
 use std::{net::SocketAddr, process::ExitCode};
 
-use finance_backend::{
+use tokio::net::TcpListener;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use velo_backend::{
     build_app_router_with_infra,
     config::{AppConfig, AppEnv},
     AppInfra,
 };
-use tokio::net::TcpListener;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 fn init_tracing(app_env: AppEnv) {
     let env_filter = EnvFilter::try_from_default_env()

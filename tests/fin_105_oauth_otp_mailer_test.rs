@@ -23,7 +23,12 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use finance_backend::{
+use secrecy::SecretString;
+use time::{Duration, OffsetDateTime};
+use tokio::net::TcpListener;
+use tower::ServiceExt;
+use uuid::Uuid;
+use velo_backend::{
     config::{AppConfig, AppEnv, MailerConfig, MailerProvider},
     domain::{
         auth::{ClientPlatform, GoogleUserClaims, User},
@@ -58,11 +63,6 @@ use finance_backend::{
         },
     },
 };
-use secrecy::SecretString;
-use time::{Duration, OffsetDateTime};
-use tokio::net::TcpListener;
-use tower::ServiceExt;
-use uuid::Uuid;
 
 #[derive(Clone, Default)]
 struct MockAuthState {
@@ -1086,7 +1086,7 @@ async fn live_postgres_fin_105_google_link_email_verify_and_password_reset_repo(
 
     let db_secret = SecretString::from(db_url);
     run_migrations(&db_secret).await.expect("migrations");
-    let pool = connect_pool(&finance_backend::config::DatabaseConfig {
+    let pool = connect_pool(&velo_backend::config::DatabaseConfig {
         url: db_secret,
         direct_url: None,
         max_connections: 5,

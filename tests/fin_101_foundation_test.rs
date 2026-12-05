@@ -16,7 +16,12 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use finance_backend::{
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use time::macros::date;
+use tower::ServiceExt;
+use validator::Validate;
+use velo_backend::{
     build_app_router,
     config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::common::{PaginationQuery, SortOrder},
@@ -34,11 +39,6 @@ use finance_backend::{
         validator::ValidatedJson,
     },
 };
-use secrecy::SecretString;
-use serde::{Deserialize, Serialize};
-use time::macros::date;
-use tower::ServiceExt;
-use validator::Validate;
 
 fn sample_dev_config(rate_limit: u32) -> AppConfig {
     AppConfig {

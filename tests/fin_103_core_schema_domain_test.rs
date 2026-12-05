@@ -3,7 +3,13 @@
 //! - Secret redaction on auth request/response Debug output
 //! - Live PostgreSQL migration 0002 & 0003 idempotency, seed completeness, and DB constraint checks (in CI)
 
-use finance_backend::{
+use rust_decimal::Decimal;
+use secrecy::SecretString;
+use std::num::NonZeroU32;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use validator::Validate;
+use velo_backend::{
     config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::{
         auth::{
@@ -22,12 +28,6 @@ use finance_backend::{
     pkg::database::postgres::run_migrations,
     AppInfra,
 };
-use rust_decimal::Decimal;
-use secrecy::SecretString;
-use std::num::NonZeroU32;
-use time::OffsetDateTime;
-use uuid::Uuid;
-use validator::Validate;
 
 #[test]
 fn common_domain_roles_institutions_and_merchant_operators() {

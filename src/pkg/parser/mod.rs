@@ -8,9 +8,13 @@
 //!   -> [`checksum::verify`] (Mathematical Checksum Gate + deterministic SHA-256 fingerprints)
 //!   -> [`VerifiedStatement`]
 
+pub mod bca_csv;
+pub mod bca_pdf;
 pub mod checksum;
+pub mod common;
 pub mod fingerprint;
 pub mod pdf_extractor;
+pub mod seabank_pdf;
 
 use secrecy::SecretString;
 
@@ -52,6 +56,16 @@ impl StatementParserRegistry {
     #[must_use]
     pub fn new(parsers: Vec<Box<dyn StatementParser>>) -> Self {
         Self { parsers }
+    }
+
+    /// Build a registry pre-loaded with all built-in Indonesian bank statement adapters.
+    #[must_use]
+    pub fn with_default_parsers() -> Self {
+        Self::new(vec![
+            Box::new(seabank_pdf::SeaBankPdfParser),
+            Box::new(bca_pdf::BcaPdfParser),
+            Box::new(bca_csv::BcaCsvParser),
+        ])
     }
 
     pub fn register(&mut self, parser: Box<dyn StatementParser>) {

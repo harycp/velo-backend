@@ -1,6 +1,15 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use finance_backend::{
+use lopdf::{
+    content::{Content, Operation},
+    dictionary,
+    encryption::crypt_filters::{Aes128CryptFilter, CryptFilter},
+    Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream,
+};
+use rust_decimal::Decimal;
+use secrecy::SecretString;
+use time::{Date, Month};
+use velo_backend::{
     domain::{
         statement_import::{
             ImportBatchStatus, ParsedStatement, ParsedStatementRow, StagingMatchKind,
@@ -22,15 +31,6 @@ use finance_backend::{
         },
     },
 };
-use lopdf::{
-    content::{Content, Operation},
-    dictionary,
-    encryption::crypt_filters::{Aes128CryptFilter, CryptFilter},
-    Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream,
-};
-use rust_decimal::Decimal;
-use secrecy::SecretString;
-use time::{Date, Month};
 
 fn date(year: i32, month: Month, day: u8) -> Date {
     Date::from_calendar_date(year, month, day).expect("valid test date")
@@ -629,17 +629,17 @@ async fn live_postgres_migration_0008_statement_imports_invariants() {
         return;
     };
 
-    let db_cfg = finance_backend::config::DatabaseConfig {
+    let db_cfg = velo_backend::config::DatabaseConfig {
         url: SecretString::from(database_url.clone()),
         direct_url: Some(SecretString::from(database_url)),
         max_connections: 5,
         acquire_timeout_secs: 5,
         auto_migrate: false,
     };
-    finance_backend::pkg::database::postgres::run_migrations(&db_cfg.url)
+    velo_backend::pkg::database::postgres::run_migrations(&db_cfg.url)
         .await
         .expect("run migrations including 0008_statement_imports");
-    let pool = finance_backend::pkg::database::postgres::connect_pool(&db_cfg)
+    let pool = velo_backend::pkg::database::postgres::connect_pool(&db_cfg)
         .await
         .expect("connect test postgres");
 

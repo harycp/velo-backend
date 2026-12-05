@@ -21,7 +21,11 @@ use axum::{
     },
     middleware, Router,
 };
-use finance_backend::{
+use secrecy::SecretString;
+use time::OffsetDateTime;
+use tower::ServiceExt;
+use uuid::Uuid;
+use velo_backend::{
     build_app_router_with_infra,
     config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::auth::{GoogleUserClaims, User},
@@ -50,10 +54,6 @@ use finance_backend::{
     },
     AppInfra,
 };
-use secrecy::SecretString;
-use time::OffsetDateTime;
-use tower::ServiceExt;
-use uuid::Uuid;
 
 #[derive(Clone, Default)]
 struct MockAuthState {

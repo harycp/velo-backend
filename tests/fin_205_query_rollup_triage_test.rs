@@ -22,7 +22,12 @@ use axum::{
     },
     middleware, Router,
 };
-use finance_backend::{
+use rust_decimal::Decimal;
+use secrecy::SecretString;
+use time::{Date, Month, OffsetDateTime};
+use tower::ServiceExt;
+use uuid::Uuid;
+use velo_backend::{
     build_app_router_with_infra,
     config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::{
@@ -58,11 +63,6 @@ use finance_backend::{
     },
     AppInfra,
 };
-use rust_decimal::Decimal;
-use secrecy::SecretString;
-use time::{Date, Month, OffsetDateTime};
-use tower::ServiceExt;
-use uuid::Uuid;
 
 #[derive(Default)]
 struct MockQueryState {
