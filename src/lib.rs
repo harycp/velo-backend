@@ -55,6 +55,10 @@ use crate::{
             handler::http::routes as investment_routes, repository::PostgresInvestmentRepository,
             usecase::InvestmentUsecase,
         },
+        net_worth::{
+            handler::http::routes as net_worth_routes, repository::PostgresNetWorthRepository,
+            usecase::NetWorthUsecase,
+        },
         statement_import::{
             handler::http::routes as statement_import_routes, ports::HybridCacheLockProvider,
             repository::PostgresStatementImportRepository, usecase::StatementImportUsecase,
@@ -209,8 +213,12 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
     let bill_repo = PostgresBillRepository::new(infra.db_pool.clone());
     let bill_usecase = BillUsecase::new(bill_repo);
 
-    let investment_repo = PostgresInvestmentRepository::new(infra.db_pool, infra.tx_manager);
-    let investment_usecase = InvestmentUsecase::new(investment_repo, infra.cache);
+    let investment_repo =
+        PostgresInvestmentRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let investment_usecase = InvestmentUsecase::new(investment_repo, infra.cache.clone());
+
+    let net_worth_repo = PostgresNetWorthRepository::new(infra.db_pool, infra.tx_manager);
+    let net_worth_usecase = NetWorthUsecase::new(net_worth_repo, infra.cache);
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -290,6 +298,11 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         ))
         .merge(investment_routes(
             investment_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(net_worth_routes(
+            net_worth_usecase,
             auth_guard,
             workspace_guard,
         ))

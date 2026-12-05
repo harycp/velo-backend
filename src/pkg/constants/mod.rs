@@ -119,6 +119,9 @@ pub const MARKET_PRICES_CACHE_TTL_SECS: u64 = 45 * 60;
 /// Background market price sync worker cadence (30 minutes).
 pub const DEFAULT_MARKET_SYNC_INTERVAL_SECS: u64 = 30 * 60;
 
+/// Background monthly Net Worth auto-snapshot worker cadence (6 hours; idempotent UPSERT).
+pub const DEFAULT_NET_WORTH_SNAPSHOT_INTERVAL_SECS: u64 = 6 * 60 * 60;
+
 /// Public market data API base endpoints ($0 free public APIs).
 pub const YAHOO_FINANCE_CHART_BASE_URL: &str = "https://query1.finance.yahoo.com/v8/finance/chart";
 pub const COINGECKO_SIMPLE_PRICE_URL: &str = "https://api.coingecko.com/api/v3/simple/price";

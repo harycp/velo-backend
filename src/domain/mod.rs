@@ -6,6 +6,7 @@ pub mod category;
 pub mod common;
 pub mod goal;
 pub mod investment;
+pub mod net_worth;
 pub mod statement_import;
 pub mod system;
 pub mod transaction;

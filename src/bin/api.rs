@@ -14,14 +14,20 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use velo_backend::{
     build_app_router_with_infra,
     config::{AppConfig, AppEnv},
-    modules::statement_import::{
-        repository::PostgresStatementImportRepository,
-        usecase::cleanup_expired::{
-            spawn_expired_import_cleanup_job, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS,
+    modules::{
+        net_worth::{
+            repository::PostgresNetWorthRepository,
+            usecase::{snapshot_worker::spawn_net_worth_snapshot_job, NetWorthUsecase},
+        },
+        statement_import::{
+            repository::PostgresStatementImportRepository,
+            usecase::cleanup_expired::{
+                spawn_expired_import_cleanup_job, DEFAULT_IMPORT_CLEANUP_INTERVAL_SECS,
+            },
         },
     },
     pkg::{
-        constants::DEFAULT_MARKET_SYNC_INTERVAL_SECS,
+        constants::{DEFAULT_MARKET_SYNC_INTERVAL_SECS, DEFAULT_NET_WORTH_SNAPSHOT_INTERVAL_SECS},
         market_data::{
             sync_worker::{
                 spawn_market_price_sync_job, MarketPriceSyncService, PostgresMarketTickerStore,
@@ -102,6 +108,11 @@ async fn main() -> ExitCode {
         spawn_market_price_sync_job(sync_service, DEFAULT_MARKET_SYNC_INTERVAL_SECS)
     });
 
+    let nw_repo = PostgresNetWorthRepository::new(infra.db_pool.clone(), infra.tx_manager.clone());
+    let nw_usecase = NetWorthUsecase::new(nw_repo, infra.cache.clone());
+    let nw_snapshot_handle =
+        spawn_net_worth_snapshot_job(nw_usecase, DEFAULT_NET_WORTH_SNAPSHOT_INTERVAL_SECS);
+
     let app = build_app_router_with_infra(&cfg, infra);
     let server = axum::serve(
         listener,
@@ -114,6 +125,7 @@ async fn main() -> ExitCode {
         if let Some(handle) = market_sync_handle {
             handle.abort();
         }
+        nw_snapshot_handle.abort();
         tracing::error!(error = %err, "HTTP server terminated with fatal error");
         return ExitCode::FAILURE;
     }
@@ -122,6 +134,7 @@ async fn main() -> ExitCode {
     if let Some(handle) = market_sync_handle {
         handle.abort();
     }
+    nw_snapshot_handle.abort();
 
     tracing::info!("Finance Backend shut down cleanly");
     ExitCode::SUCCESS
