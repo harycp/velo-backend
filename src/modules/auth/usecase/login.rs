@@ -9,13 +9,14 @@ use crate::{
             CACHE_PREFIX_LOGIN_FAIL, LOGIN_LOCKOUT_WINDOW_SECS, LOGIN_MAX_FAILED_ATTEMPTS,
         },
         error::{AppError, AppResult, ErrorReason},
-        security::password::verify_password,
+        mailer::Mailer,
+        security::{google::GoogleTokenVerifier, password::verify_password},
     },
 };
 
 const INVALID_CREDENTIALS_MSG: &str = "Email atau password yang Anda masukkan salah";
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     async fn record_failed_login(&self, fail_key: &str, previous_count: i64) -> i64 {
         if self.cache.is_l2_enabled() {
             if let Ok(updated) = self

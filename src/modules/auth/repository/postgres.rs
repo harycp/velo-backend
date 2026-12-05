@@ -77,6 +77,25 @@ struct UserAuthRow {
     default_workspace_id: Uuid,
 }
 
+impl From<UserAuthRow> for UserAuthRecord {
+    fn from(r: UserAuthRow) -> Self {
+        Self {
+            user: User {
+                id: r.id,
+                email: r.email,
+                full_name: r.full_name,
+                avatar_public_id: r.avatar_public_id,
+                email_verified_at: r.email_verified_at,
+                is_active: r.is_active,
+                created_at: r.created_at,
+                updated_at: r.updated_at,
+            },
+            password_hash: r.password_hash,
+            default_workspace_id: r.default_workspace_id,
+        }
+    }
+}
+
 #[derive(FromRow)]
 struct SessionLookupRow {
     session_id: Uuid,
@@ -121,6 +140,32 @@ async fn insert_session_row(conn: &mut PgConnection, sess: &NewSessionRecord) ->
     Ok(())
 }
 
+impl PostgresAuthRepository {
+    async fn fetch_user_auth_by(
+        &self,
+        where_predicate: &'static str,
+        value: &str,
+    ) -> AppResult<Option<UserAuthRecord>> {
+        let query = format!(
+            "SELECT u.id, u.email, u.full_name, u.password_hash, u.avatar_public_id, \
+                    u.email_verified_at, u.is_active, u.created_at, u.updated_at, \
+                    wm.workspace_id AS default_workspace_id \
+             FROM users u \
+             INNER JOIN workspace_members wm \
+                 ON wm.user_id = u.id AND wm.is_default = TRUE \
+             WHERE {where_predicate} \
+             LIMIT 1"
+        );
+        let row = sqlx::query_as::<_, UserAuthRow>(&query)
+            .bind(value)
+            .fetch_optional(&self.db_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        Ok(row.map(UserAuthRecord::from))
+    }
+}
+
 impl AuthStore for PostgresAuthRepository {
     async fn register_user_with_default_workspace(
         &self,
@@ -128,11 +173,11 @@ impl AuthStore for PostgresAuthRepository {
     ) -> AppResult<User> {
         let mut tx = self.tx_manager.begin().await?;
 
-        // 1. Insert user account
+        // 1. Insert user account (supports password registration and Google OAuth registration)
         let user_row = sqlx::query_as::<_, UserRow>(
             r#"
-            INSERT INTO users (id, email, full_name, password_hash)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO users (id, email, full_name, password_hash, google_subject_id, email_verified_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id, email, full_name, avatar_public_id, email_verified_at, is_active, created_at, updated_at
             "#,
         )
@@ -140,6 +185,8 @@ impl AuthStore for PostgresAuthRepository {
         .bind(&bundle.email)
         .bind(&bundle.full_name)
         .bind(&bundle.password_hash)
+        .bind(&bundle.google_subject_id)
+        .bind(bundle.email_verified_at)
         .fetch_one(tx.conn())
         .await
         .map_err(|err| {
@@ -259,38 +306,8 @@ impl AuthStore for PostgresAuthRepository {
     }
 
     async fn find_user_by_email(&self, email_lower: &str) -> AppResult<Option<UserAuthRecord>> {
-        let row = sqlx::query_as::<_, UserAuthRow>(
-            r#"
-            SELECT
-                u.id, u.email, u.full_name, u.password_hash, u.avatar_public_id,
-                u.email_verified_at, u.is_active, u.created_at, u.updated_at,
-                wm.workspace_id AS default_workspace_id
-            FROM users u
-            INNER JOIN workspace_members wm
-                ON wm.user_id = u.id AND wm.is_default = TRUE
-            WHERE LOWER(u.email) = $1
-            LIMIT 1
-            "#,
-        )
-        .bind(email_lower)
-        .fetch_optional(&self.db_pool)
-        .await
-        .map_err(map_sqlx_error)?;
-
-        Ok(row.map(|r| UserAuthRecord {
-            user: User {
-                id: r.id,
-                email: r.email,
-                full_name: r.full_name,
-                avatar_public_id: r.avatar_public_id,
-                email_verified_at: r.email_verified_at,
-                is_active: r.is_active,
-                created_at: r.created_at,
-                updated_at: r.updated_at,
-            },
-            password_hash: r.password_hash,
-            default_workspace_id: r.default_workspace_id,
-        }))
+        self.fetch_user_auth_by("LOWER(u.email) = $1", email_lower)
+            .await
     }
 
     async fn find_user_by_id(&self, user_id: Uuid) -> AppResult<Option<User>> {
@@ -414,5 +431,82 @@ impl AuthStore for PostgresAuthRepository {
         .await
         .map_err(map_sqlx_error)?;
         Ok(())
+    }
+
+    async fn find_user_by_google_subject(
+        &self,
+        google_subject_id: &str,
+    ) -> AppResult<Option<UserAuthRecord>> {
+        self.fetch_user_auth_by("u.google_subject_id = $1", google_subject_id)
+            .await
+    }
+
+    async fn link_google_subject(
+        &self,
+        user_id: Uuid,
+        google_subject_id: &str,
+        mark_verified: bool,
+    ) -> AppResult<User> {
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET google_subject_id = $2,
+                email_verified_at = CASE WHEN $3 AND email_verified_at IS NULL THEN NOW() ELSE email_verified_at END,
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, email, full_name, avatar_public_id, email_verified_at, is_active, created_at, updated_at
+            "#,
+        )
+        .bind(user_id)
+        .bind(google_subject_id)
+        .bind(mark_verified)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(User::from(row))
+    }
+
+    async fn mark_email_verified(&self, user_id: Uuid) -> AppResult<User> {
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET email_verified_at = COALESCE(email_verified_at, NOW()),
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, email, full_name, avatar_public_id, email_verified_at, is_active, created_at, updated_at
+            "#,
+        )
+        .bind(user_id)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        Ok(User::from(row))
+    }
+
+    async fn update_password_and_revoke_all_sessions(
+        &self,
+        user_id: Uuid,
+        new_password_hash: &str,
+    ) -> AppResult<()> {
+        let mut tx = self.tx_manager.begin().await?;
+
+        sqlx::query("UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1")
+            .bind(user_id)
+            .bind(new_password_hash)
+            .execute(tx.conn())
+            .await
+            .map_err(map_sqlx_error)?;
+
+        sqlx::query(
+            "UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(tx.conn())
+        .await
+        .map_err(map_sqlx_error)?;
+
+        tx.commit().await
     }
 }

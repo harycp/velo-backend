@@ -17,9 +17,11 @@ dotenvy = "0.15"
 governor = "0.8"
 hex = "0.4"
 jsonwebtoken = "9"
+lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport", "hostname"] }
 moka = { version = "0.12.16", features = ["future"] }
 rand = "0.8"
 redis = { version = "0.32.7", default-features = false, features = ["tokio-comp", "connection-manager", "tokio-rustls-comp", "tls-rustls-webpki-roots", "script"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 rust_decimal = { version = "1", features = ["serde", "serde-with-str"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

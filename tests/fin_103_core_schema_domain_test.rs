@@ -4,7 +4,7 @@
 //! - Live PostgreSQL migration 0002 & 0003 idempotency, seed completeness, and DB constraint checks (in CI)
 
 use finance_backend::{
-    config::{AppConfig, AppEnv, DatabaseConfig, RedisConfig},
+    config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::{
         auth::{
             AuthTokenResponse, ClientPlatform, LoginRequest, RefreshTokenRequest, RegisterRequest,
@@ -364,6 +364,8 @@ async fn live_postgres_fin_103_migrations_constraints_and_idempotent_seeds() {
             auto_migrate: false,
         },
         redis: RedisConfig { url: None },
+        mailer: MailerConfig::console_default(),
+        google_oauth: GoogleOAuthConfig::default(),
     };
     let infra = AppInfra::connect(&cfg).await.expect("connect");
 

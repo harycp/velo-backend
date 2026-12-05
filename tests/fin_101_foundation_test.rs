@@ -18,7 +18,7 @@ use axum::{
 };
 use finance_backend::{
     build_app_router,
-    config::{AppConfig, AppEnv, DatabaseConfig, RedisConfig},
+    config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     domain::common::{PaginationQuery, SortOrder},
     pkg::{
         constants::HEADER_CORRELATION_ID,
@@ -59,6 +59,8 @@ fn sample_dev_config(rate_limit: u32) -> AppConfig {
             auto_migrate: false,
         },
         redis: RedisConfig { url: None },
+        mailer: MailerConfig::console_default(),
+        google_oauth: GoogleOAuthConfig::default(),
     }
 }
 
@@ -111,6 +113,10 @@ fn config_validates_all_environments_defaults_and_rejects_invalid_inputs() {
         "UPSTASH_REDIS_URL",
         "rediss://default:prod_redis_token@eu1-demo.upstash.io:6379",
     );
+    prod_map.insert("MAILER_PROVIDER", "smtp");
+    prod_map.insert("SMTP_HOST", "smtp-relay.brevo.com");
+    prod_map.insert("SMTP_USERNAME", "velo@smtp.example");
+    prod_map.insert("SMTP_PASSWORD", "super-secret-smtp-pass");
     let valid_cfg =
         AppConfig::from_lookup(|k| prod_map.get(k).map(|v| (*v).to_string())).expect("prod");
     assert_eq!(valid_cfg.app_env, AppEnv::Production);
@@ -119,6 +125,7 @@ fn config_validates_all_environments_defaults_and_rejects_invalid_inputs() {
     assert!(!dbg.contains("super-secret-production-key"));
     assert!(!dbg.contains("prod_pass"));
     assert!(!dbg.contains("prod_redis_token"));
+    assert!(!dbg.contains("super-secret-smtp-pass"));
 
     // 4. Reject invalid APP_ENV, HTTP_PORT, and RATE_LIMIT_PER_MINUTE
     assert!(AppConfig::from_lookup(|k| (k == "APP_ENV").then(|| "qa".to_string())).is_err());

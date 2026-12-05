@@ -22,7 +22,7 @@ use axum::{
 };
 use finance_backend::{
     build_app_router, build_app_router_with_infra,
-    config::{AppConfig, AppEnv, DatabaseConfig, RedisConfig},
+    config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
     pkg::{
         cache::{HybridCache, UpstashRedis},
         database::{
@@ -67,6 +67,8 @@ fn config_with_ports(db_url: &str, direct_url: Option<&str>, redis_url: Option<&
         redis: RedisConfig {
             url: redis_url.map(|s| SecretString::from(s.to_string())),
         },
+        mailer: MailerConfig::console_default(),
+        google_oauth: GoogleOAuthConfig::default(),
     }
 }
 
@@ -108,6 +110,8 @@ fn config_validates_database_and_redis_settings() {
     env_map.insert("DB_MAX_CONNECTIONS", "12");
     env_map.insert("DB_ACQUIRE_TIMEOUT_SECS", "4");
     env_map.insert("DB_AUTO_MIGRATE", "true");
+    env_map.insert("MAILER_PROVIDER", "resend");
+    env_map.insert("RESEND_API_KEY", "re_test_prod_key_12345");
 
     let cfg = AppConfig::from_lookup(|k| env_map.get(k).map(|v| (*v).to_string())).expect("valid");
     assert_eq!(cfg.database.max_connections, 12);

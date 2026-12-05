@@ -9,14 +9,15 @@ use crate::{
     pkg::{
         constants::{ACCESS_TOKEN_TTL_SECS, CACHE_PREFIX_SESSION_REVOKED},
         error::{AppError, AppResult, ErrorReason},
-        security::jwt::sha256_hex,
+        mailer::Mailer,
+        security::{google::GoogleTokenVerifier, jwt::sha256_hex},
     },
 };
 
 const INVALID_SESSION_MSG: &str =
     "Sesi refresh tidak valid atau telah kadaluarsa, silakan login kembali";
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     pub async fn refresh_session(
         &self,
         raw_refresh_token: Option<String>,

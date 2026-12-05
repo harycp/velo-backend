@@ -8,8 +8,8 @@ use secrecy::{ExposeSecret, SecretString};
 use crate::pkg::{
     constants::{
         DEFAULT_APP_NAME, DEFAULT_DB_ACQUIRE_TIMEOUT_SECS, DEFAULT_DB_MAX_CONNECTIONS,
-        DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, DEFAULT_RATE_LIMIT_PER_MINUTE,
-        MIN_PRODUCTION_SECRET_LEN,
+        DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, DEFAULT_MAIL_FROM, DEFAULT_RATE_LIMIT_PER_MINUTE,
+        DEFAULT_SMTP_PORT, MIN_PRODUCTION_SECRET_LEN,
     },
     error::{AppError, AppResult, ErrorReason},
 };
@@ -68,6 +68,58 @@ pub struct RedisConfig {
     pub url: Option<SecretString>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailerProvider {
+    Console,
+    Smtp,
+    Resend,
+}
+
+impl MailerProvider {
+    pub fn parse(raw: &str) -> AppResult<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "console" => Ok(Self::Console),
+            "smtp" => Ok(Self::Smtp),
+            "resend" => Ok(Self::Resend),
+            other => Err(AppError::bad_request(
+                ErrorReason::ValidationError,
+                format!("MAILER_PROVIDER '{other}' tidak dikenali (gunakan console|smtp|resend)"),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MailerConfig {
+    pub provider: MailerProvider,
+    pub from_address: String,
+    pub smtp_host: Option<String>,
+    pub smtp_port: u16,
+    pub smtp_username: Option<String>,
+    pub smtp_password: Option<SecretString>,
+    pub resend_api_key: Option<SecretString>,
+}
+
+impl MailerConfig {
+    #[must_use]
+    pub fn console_default() -> Self {
+        Self {
+            provider: MailerProvider::Console,
+            from_address: DEFAULT_MAIL_FROM.to_string(),
+            smtp_host: None,
+            smtp_port: DEFAULT_SMTP_PORT,
+            smtp_username: None,
+            smtp_password: None,
+            resend_api_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GoogleOAuthConfig {
+    pub client_id: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub app_name: String,
@@ -79,6 +131,8 @@ pub struct AppConfig {
     pub jwt_access_secret: SecretString,
     pub database: DatabaseConfig,
     pub redis: RedisConfig,
+    pub mailer: MailerConfig,
+    pub google_oauth: GoogleOAuthConfig,
 }
 
 fn parse_positive_var<T>(raw_opt: Option<String>, key: &str, default: T) -> AppResult<T>
@@ -249,6 +303,47 @@ impl AppConfig {
             None => None,
         };
 
+        let mailer_provider = match get_var("MAILER_PROVIDER").filter(|v| !v.trim().is_empty()) {
+            Some(raw) => MailerProvider::parse(&raw)?,
+            None => MailerProvider::Console,
+        };
+        if app_env.is_production() && mailer_provider == MailerProvider::Console {
+            return Err(AppError::bad_request(
+                ErrorReason::ValidationError,
+                "MAILER_PROVIDER=console dilarang pada production (gunakan smtp atau resend)",
+            ));
+        }
+
+        let mail_from_address = get_var("MAIL_FROM_ADDRESS")
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_MAIL_FROM.to_string());
+        let smtp_host = get_var("SMTP_HOST").filter(|v| !v.trim().is_empty());
+        let smtp_port = parse_positive_var(get_var("SMTP_PORT"), "SMTP_PORT", DEFAULT_SMTP_PORT)?;
+        let smtp_username = get_var("SMTP_USERNAME").filter(|v| !v.trim().is_empty());
+        let smtp_password = get_var("SMTP_PASSWORD")
+            .filter(|v| !v.trim().is_empty())
+            .map(SecretString::from);
+        let resend_api_key = get_var("RESEND_API_KEY")
+            .filter(|v| !v.trim().is_empty())
+            .map(SecretString::from);
+
+        if mailer_provider == MailerProvider::Smtp
+            && (smtp_host.is_none() || smtp_username.is_none() || smtp_password.is_none())
+        {
+            return Err(AppError::bad_request(
+                ErrorReason::ValidationError,
+                "SMTP_HOST, SMTP_USERNAME, dan SMTP_PASSWORD wajib diisi saat MAILER_PROVIDER=smtp",
+            ));
+        }
+        if mailer_provider == MailerProvider::Resend && resend_api_key.is_none() {
+            return Err(AppError::bad_request(
+                ErrorReason::ValidationError,
+                "RESEND_API_KEY wajib diisi saat MAILER_PROVIDER=resend",
+            ));
+        }
+
+        let google_client_id = get_var("GOOGLE_CLIENT_ID").filter(|v| !v.trim().is_empty());
+
         Ok(Self {
             app_name,
             app_env,
@@ -265,6 +360,18 @@ impl AppConfig {
                 auto_migrate,
             },
             redis: RedisConfig { url: redis_url },
+            mailer: MailerConfig {
+                provider: mailer_provider,
+                from_address: mail_from_address,
+                smtp_host,
+                smtp_port,
+                smtp_username,
+                smtp_password,
+                resend_api_key,
+            },
+            google_oauth: GoogleOAuthConfig {
+                client_id: google_client_id,
+            },
         })
     }
 

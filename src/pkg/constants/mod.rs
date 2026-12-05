@@ -63,3 +63,20 @@ pub const CACHE_PREFIX_LOGIN_FAIL: &str = "auth:login_fail:";
 pub const DEFAULT_PERSONAL_WORKSPACE_NAME: &str = "Keuangan Pribadi";
 pub const DEFAULT_BASE_CURRENCY: &str = "IDR";
 pub const DEFAULT_TIMEZONE_WIB: &str = "Asia/Jakarta";
+
+/// Email OTP & password reset lifecycle settings.
+pub const OTP_TTL_SECS: u64 = 10 * 60;
+pub const OTP_RESEND_COOLDOWN_SECS: u64 = 60;
+pub const OTP_MAX_VERIFY_ATTEMPTS: u8 = 5;
+
+pub const CACHE_PREFIX_EMAIL_OTP: &str = "auth:otp:email:";
+pub const CACHE_PREFIX_EMAIL_OTP_COOLDOWN: &str = "auth:otp:email_cd:";
+pub const CACHE_PREFIX_RESET_OTP: &str = "auth:otp:reset:";
+pub const CACHE_PREFIX_RESET_OTP_COOLDOWN: &str = "auth:otp:reset_cd:";
+
+/// Mailer & external HTTP adapter defaults.
+pub const DEFAULT_SMTP_PORT: u16 = 587;
+pub const DEFAULT_MAIL_FROM: &str = "Velo Finance <noreply@velo.local>";
+pub const EXTERNAL_HTTP_TIMEOUT_SECS: u64 = 10;
+pub const GOOGLE_TOKENINFO_URL: &str = "https://oauth2.googleapis.com/tokeninfo";
+pub const RESEND_EMAILS_URL: &str = "https://api.resend.com/emails";

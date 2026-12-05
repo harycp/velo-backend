@@ -215,7 +215,9 @@ pub struct NewRegistrationBundle {
     pub user_id: Uuid,
     pub email: String,
     pub full_name: String,
-    pub password_hash: String,
+    pub password_hash: Option<String>,
+    pub google_subject_id: Option<String>,
+    pub email_verified_at: Option<OffsetDateTime>,
     pub workspace_id: Uuid,
     pub workspace_name: String,
     pub base_currency: String,
@@ -281,4 +283,24 @@ pub trait AuthStore: Send + Sync + Clone + 'static {
 
     fn revoke_all_user_sessions(&self, user_id: Uuid)
         -> impl Future<Output = AppResult<()>> + Send;
+
+    fn find_user_by_google_subject(
+        &self,
+        google_subject_id: &str,
+    ) -> impl Future<Output = AppResult<Option<UserAuthRecord>>> + Send;
+
+    fn link_google_subject(
+        &self,
+        user_id: Uuid,
+        google_subject_id: &str,
+        mark_verified: bool,
+    ) -> impl Future<Output = AppResult<User>> + Send;
+
+    fn mark_email_verified(&self, user_id: Uuid) -> impl Future<Output = AppResult<User>> + Send;
+
+    fn update_password_and_revoke_all_sessions(
+        &self,
+        user_id: Uuid,
+        new_password_hash: &str,
+    ) -> impl Future<Output = AppResult<()>> + Send;
 }

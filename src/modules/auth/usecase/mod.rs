@@ -1,8 +1,12 @@
 mod get_me;
+mod google_oauth;
 mod login;
 mod logout;
+mod otp_flow;
 mod refresh_session;
 mod register;
+mod reset_password;
+mod verify_email;
 
 use secrecy::SecretString;
 use time::{Duration, OffsetDateTime};
@@ -16,11 +20,15 @@ use crate::{
         cache::HybridCache,
         constants::{ACCESS_TOKEN_TTL_SECS, REFRESH_TOKEN_TTL_SECS},
         error::AppResult,
-        security::jwt::{generate_opaque_refresh_token, issue_access_token},
+        mailer::Mailer,
+        security::{
+            google::GoogleTokenVerifier,
+            jwt::{generate_opaque_refresh_token, issue_access_token},
+        },
     },
 };
 
-/// Result returned from register/login/refresh usecases so the HTTP handler can attach
+/// Result returned from register/login/refresh/google usecases so the HTTP handler can attach
 /// an `HttpOnly` cookie for `WEB` clients without embedding HTTP logic inside usecases.
 #[derive(Debug)]
 pub struct AuthSessionOutcome {
@@ -29,24 +37,30 @@ pub struct AuthSessionOutcome {
 }
 
 #[derive(Clone)]
-pub struct AuthUsecase<R: AuthStore> {
+pub struct AuthUsecase<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> {
     pub(crate) repo: R,
     pub(crate) cache: HybridCache,
+    pub(crate) mailer: M,
+    pub(crate) google_verifier: G,
     pub(crate) jwt_access_secret: SecretString,
     pub(crate) is_production: bool,
 }
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     #[must_use]
     pub fn new(
         repo: R,
         cache: HybridCache,
+        mailer: M,
+        google_verifier: G,
         jwt_access_secret: SecretString,
         is_production: bool,
     ) -> Self {
         Self {
             repo,
             cache,
+            mailer,
+            google_verifier,
             jwt_access_secret,
             is_production,
         }

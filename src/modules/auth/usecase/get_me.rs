@@ -1,10 +1,14 @@
 use crate::{
     domain::{auth::UserProfileResponse, common::AuthenticatedUser},
     modules::auth::{ports::AuthStore, usecase::AuthUsecase},
-    pkg::error::{AppError, AppResult, ErrorReason},
+    pkg::{
+        error::{AppError, AppResult, ErrorReason},
+        mailer::Mailer,
+        security::google::GoogleTokenVerifier,
+    },
 };
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     pub async fn get_me(&self, auth_user: &AuthenticatedUser) -> AppResult<UserProfileResponse> {
         // 1. Fetch fresh profile strictly by verified JWT user_id (Zero-Trust)
         let user = self

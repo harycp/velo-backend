@@ -45,11 +45,13 @@ use crate::{
             TxManager,
         },
         error::{AppError, AppResult},
+        mailer::{console::ConsoleMailer, AppMailer},
         middleware::{
             auth_guard::AuthGuardState,
             correlation_id::correlation_id_middleware,
             rate_limiter::{rate_limit_middleware, IpRateLimiter},
         },
+        security::google::GoogleHttpVerifier,
     },
 };
 
@@ -59,6 +61,8 @@ pub struct AppInfra {
     pub db_pool: PgPool,
     pub tx_manager: TxManager,
     pub cache: HybridCache,
+    pub mailer: AppMailer,
+    pub google_verifier: GoogleHttpVerifier,
 }
 
 impl AppInfra {
@@ -81,11 +85,15 @@ impl AppInfra {
             None => UpstashRedis::disabled(),
         };
         let cache = HybridCache::new(l2);
+        let mailer = AppMailer::from_config(&cfg.mailer, cfg.app_env)?;
+        let google_verifier = GoogleHttpVerifier::new(cfg.google_oauth.client_id.clone())?;
 
         Ok(Self {
             db_pool,
             tx_manager,
             cache,
+            mailer,
+            google_verifier,
         })
     }
 
@@ -93,10 +101,13 @@ impl AppInfra {
     pub fn lazy_for_tests(cfg: &AppConfig) -> AppResult<Self> {
         let db_pool = connect_pool_lazy(&cfg.database)?;
         let tx_manager = TxManager::new(db_pool.clone());
+        let google_verifier = GoogleHttpVerifier::new(cfg.google_oauth.client_id.clone())?;
         Ok(Self {
             db_pool,
             tx_manager,
             cache: HybridCache::l1_only(),
+            mailer: AppMailer::Console(ConsoleMailer::new(true)),
+            google_verifier,
         })
     }
 }
@@ -111,6 +122,8 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
     let auth_usecase = AuthUsecase::new(
         auth_repo,
         infra.cache.clone(),
+        infra.mailer,
+        infra.google_verifier,
         cfg.jwt_access_secret.clone(),
         cfg.app_env.is_production(),
     );

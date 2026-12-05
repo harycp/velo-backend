@@ -9,11 +9,12 @@ use crate::{
     pkg::{
         constants::{DEFAULT_BASE_CURRENCY, DEFAULT_PERSONAL_WORKSPACE_NAME, DEFAULT_TIMEZONE_WIB},
         error::AppResult,
-        security::password::hash_password,
+        mailer::Mailer,
+        security::{google::GoogleTokenVerifier, password::hash_password},
     },
 };
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     pub async fn register(
         &self,
         req: RegisterRequest,
@@ -38,7 +39,9 @@ impl<R: AuthStore> AuthUsecase<R> {
             user_id,
             email,
             full_name,
-            password_hash,
+            password_hash: Some(password_hash),
+            google_subject_id: None,
+            email_verified_at: None,
             workspace_id,
             workspace_name: DEFAULT_PERSONAL_WORKSPACE_NAME.to_string(),
             base_currency: DEFAULT_BASE_CURRENCY.to_string(),

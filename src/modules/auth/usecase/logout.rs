@@ -4,10 +4,12 @@ use crate::{
     pkg::{
         constants::{ACCESS_TOKEN_TTL_SECS, CACHE_PREFIX_SESSION_REVOKED},
         error::AppResult,
+        mailer::Mailer,
+        security::google::GoogleTokenVerifier,
     },
 };
 
-impl<R: AuthStore> AuthUsecase<R> {
+impl<R: AuthStore, M: Mailer, G: GoogleTokenVerifier> AuthUsecase<R, M, G> {
     pub async fn logout(&self, auth_user: &AuthenticatedUser) -> AppResult<()> {
         // 1. Revoke the active session row in PostgreSQL
         self.repo

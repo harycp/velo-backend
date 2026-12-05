@@ -191,3 +191,76 @@ impl fmt::Debug for AuthTokenResponse {
             .finish()
     }
 }
+
+/// Verified identity attributes returned by a Google OAuth2 ID Token verifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoogleUserClaims {
+    pub subject_id: String,
+    pub email: String,
+    pub full_name: String,
+    pub email_verified: bool,
+}
+
+#[derive(Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyEmailOtpRequest {
+    #[validate(length(equal = 6, message = "Kode OTP wajib terdiri dari 6 digit"))]
+    pub otp_code: String,
+}
+
+impl fmt::Debug for VerifyEmailOtpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifyEmailOtpRequest")
+            .field("otp_code", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgotPasswordRequest {
+    #[validate(email(message = "Format email tidak valid"))]
+    pub email: String,
+}
+
+#[derive(Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetPasswordRequest {
+    #[validate(email(message = "Format email tidak valid"))]
+    pub email: String,
+    #[validate(length(equal = 6, message = "Kode OTP wajib terdiri dari 6 digit"))]
+    pub otp_code: String,
+    #[validate(length(
+        min = 8,
+        max = 128,
+        message = "Password baru minimal 8 dan maksimal 128 karakter"
+    ))]
+    pub new_password: String,
+}
+
+impl fmt::Debug for ResetPasswordRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResetPasswordRequest")
+            .field("email", &self.email)
+            .field("otp_code", &"[REDACTED]")
+            .field("new_password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleLoginRequest {
+    #[validate(length(min = 10, max = 4096, message = "Token Google tidak valid"))]
+    pub id_token: String,
+    pub client_platform: ClientPlatform,
+}
+
+impl fmt::Debug for GoogleLoginRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoogleLoginRequest")
+            .field("id_token", &"[REDACTED]")
+            .field("client_platform", &self.client_platform)
+            .finish()
+    }
+}

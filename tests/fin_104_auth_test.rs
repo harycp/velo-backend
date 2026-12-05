@@ -23,8 +23,8 @@ use axum::{
 };
 use finance_backend::{
     build_app_router_with_infra,
-    config::{AppConfig, AppEnv, DatabaseConfig, RedisConfig},
-    domain::auth::User,
+    config::{AppConfig, AppEnv, DatabaseConfig, GoogleOAuthConfig, MailerConfig, RedisConfig},
+    domain::auth::{GoogleUserClaims, User},
     modules::auth::{
         handler::http::routes as auth_routes,
         ports::{
@@ -38,8 +38,10 @@ use finance_backend::{
         constants::REFRESH_COOKIE_NAME,
         database::postgres::run_migrations,
         error::{AppError, AppResult, ErrorReason},
+        mailer::{console::ConsoleMailer, AppMailer},
         middleware::{auth_guard::AuthGuardState, correlation_id::correlation_id_middleware},
         security::{
+            google::GoogleTokenVerifier,
             jwt::{
                 generate_opaque_refresh_token, issue_access_token, sha256_hex, verify_access_token,
             },
@@ -57,6 +59,7 @@ use uuid::Uuid;
 struct MockAuthState {
     users_by_email: HashMap<String, UserAuthRecord>,
     users_by_id: HashMap<Uuid, User>,
+    users_by_google_sub: HashMap<String, String>,
     sessions_by_hash: HashMap<String, SessionLookupRecord>,
     seeded_category_count_by_ws: HashMap<Uuid, usize>,
 }
@@ -64,6 +67,18 @@ struct MockAuthState {
 #[derive(Clone, Default)]
 struct MockAuthStore {
     inner: Arc<Mutex<MockAuthState>>,
+}
+
+#[derive(Clone)]
+struct NoopGoogleVerifier;
+
+impl GoogleTokenVerifier for NoopGoogleVerifier {
+    async fn verify_id_token(&self, _id_token: &str) -> AppResult<GoogleUserClaims> {
+        Err(AppError::unauthorized(
+            ErrorReason::InvalidOrExpiredToken,
+            "Mock Google verifier disabled in FIN-104 suite",
+        ))
+    }
 }
 
 impl AuthStore for MockAuthStore {
@@ -86,18 +101,21 @@ impl AuthStore for MockAuthStore {
             email: bundle.email.clone(),
             full_name: bundle.full_name,
             avatar_public_id: None,
-            email_verified_at: None,
+            email_verified_at: bundle.email_verified_at,
             is_active: true,
             created_at: now,
             updated_at: now,
         };
 
         st.users_by_id.insert(user.id, user.clone());
+        if let Some(sub) = bundle.google_subject_id {
+            st.users_by_google_sub.insert(sub, email_key.clone());
+        }
         st.users_by_email.insert(
             email_key,
             UserAuthRecord {
                 user: user.clone(),
-                password_hash: Some(bundle.password_hash),
+                password_hash: bundle.password_hash,
                 default_workspace_id: bundle.workspace_id,
             },
         );
@@ -125,9 +143,82 @@ impl AuthStore for MockAuthStore {
         Ok(st.users_by_email.get(email_lower).cloned())
     }
 
+    async fn find_user_by_google_subject(
+        &self,
+        google_subject_id: &str,
+    ) -> AppResult<Option<UserAuthRecord>> {
+        let st = self.inner.lock().expect("lock");
+        let Some(email) = st.users_by_google_sub.get(google_subject_id) else {
+            return Ok(None);
+        };
+        Ok(st.users_by_email.get(email).cloned())
+    }
+
     async fn find_user_by_id(&self, user_id: Uuid) -> AppResult<Option<User>> {
         let st = self.inner.lock().expect("lock");
         Ok(st.users_by_id.get(&user_id).cloned())
+    }
+
+    async fn link_google_subject(
+        &self,
+        user_id: Uuid,
+        google_subject_id: &str,
+        mark_email_verified: bool,
+    ) -> AppResult<User> {
+        let mut st = self.inner.lock().expect("lock");
+        let user = st
+            .users_by_id
+            .get_mut(&user_id)
+            .expect("user exists")
+            .clone();
+        let mut updated = user;
+        if mark_email_verified && updated.email_verified_at.is_none() {
+            updated.email_verified_at = Some(OffsetDateTime::now_utc());
+        }
+        let email_key = updated.email.to_ascii_lowercase();
+        st.users_by_id.insert(user_id, updated.clone());
+        st.users_by_google_sub
+            .insert(google_subject_id.to_string(), email_key.clone());
+        if let Some(rec) = st.users_by_email.get_mut(&email_key) {
+            rec.user = updated.clone();
+        }
+        Ok(updated)
+    }
+
+    async fn mark_email_verified(&self, user_id: Uuid) -> AppResult<User> {
+        let mut st = self.inner.lock().expect("lock");
+        let mut updated = st.users_by_id.get(&user_id).expect("user").clone();
+        updated.email_verified_at = Some(OffsetDateTime::now_utc());
+        let email_key = updated.email.to_ascii_lowercase();
+        st.users_by_id.insert(user_id, updated.clone());
+        if let Some(rec) = st.users_by_email.get_mut(&email_key) {
+            rec.user = updated.clone();
+        }
+        Ok(updated)
+    }
+
+    async fn update_password_and_revoke_all_sessions(
+        &self,
+        user_id: Uuid,
+        new_password_hash: &str,
+    ) -> AppResult<()> {
+        let mut st = self.inner.lock().expect("lock");
+        let email_key = st
+            .users_by_id
+            .get(&user_id)
+            .expect("user")
+            .email
+            .to_ascii_lowercase();
+        if let Some(rec) = st.users_by_email.get_mut(&email_key) {
+            rec.password_hash = Some(new_password_hash.to_string());
+        }
+        let now = OffsetDateTime::now_utc();
+        for sess in st.sessions_by_hash.values_mut() {
+            if sess.user.id == user_id && sess.revoked_at.is_none() {
+                sess.revoked_at = Some(now);
+            }
+        }
+        Ok(())
     }
 
     async fn create_session(&self, session: NewSessionRecord) -> AppResult<()> {
@@ -208,7 +299,14 @@ fn build_mock_auth_router(is_production: bool) -> (Router, MockAuthStore) {
     let cache = HybridCache::l1_only();
     let secret = SecretString::from("test-jwt-secret-at-least-32-characters-long!");
 
-    let usecase = AuthUsecase::new(store.clone(), cache.clone(), secret.clone(), is_production);
+    let usecase = AuthUsecase::new(
+        store.clone(),
+        cache.clone(),
+        AppMailer::Console(ConsoleMailer::new(true)),
+        NoopGoogleVerifier,
+        secret.clone(),
+        is_production,
+    );
     let guard = AuthGuardState {
         jwt_access_secret: secret,
         cache,
@@ -567,6 +665,8 @@ async fn live_postgres_fin_104_full_auth_lifecycle_and_20_categories_seed() {
         redis: RedisConfig {
             url: redis_url.map(SecretString::from),
         },
+        mailer: MailerConfig::console_default(),
+        google_oauth: GoogleOAuthConfig::default(),
     };
     let infra = AppInfra::connect(&cfg).await.expect("connect");
     let pool = infra.db_pool.clone();
