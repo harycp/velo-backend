@@ -9,6 +9,8 @@ use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 use validator::Validate;
 
+use crate::domain::{category::RuleDirection, common::MerchantMatchOperator};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TransactionType {
@@ -207,6 +209,8 @@ pub struct CreateTransactionRequest {
     #[validate(length(max = 32, message = "Metode pembayaran maksimal 32 karakter"))]
     pub payment_method: Option<String>,
     pub is_reimbursable: Option<bool>,
+    pub is_micro_interest: Option<bool>,
+    pub needs_category_review: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Validate)]
@@ -409,4 +413,74 @@ impl CashflowSummary {
             net_expense_by_category: by_cat,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct ListTransactionsQuery {
+    pub year: Option<i32>,
+    pub month: Option<u8>,
+    #[serde(default, with = "crate::domain::common::iso_date::option")]
+    pub date_from: Option<Date>,
+    #[serde(default, with = "crate::domain::common::iso_date::option")]
+    pub date_to: Option<Date>,
+    pub account_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub tx_type: Option<TransactionType>,
+    pub status: Option<TransactionStatus>,
+    pub needs_category_review: Option<bool>,
+    #[validate(length(max = 100, message = "Kata kunci pencarian maksimal 100 karakter"))]
+    pub q: Option<String>,
+    pub collapse_micro_interest: Option<bool>,
+    #[validate(range(min = 1, max = 10_000))]
+    pub page: Option<u32>,
+    #[validate(range(min = 1, max = 200))]
+    pub per_page: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionListItem {
+    #[serde(flatten)]
+    pub transaction: Transaction,
+    pub splits: Vec<TransactionSplit>,
+    pub is_rolled_up_micro_interest: bool,
+    pub rolled_up_count: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub rolled_up_transaction_ids: Vec<Uuid>,
+}
+
+impl TransactionListItem {
+    #[must_use]
+    pub fn from_single(transaction: Transaction, splits: Vec<TransactionSplit>) -> Self {
+        Self {
+            transaction,
+            splits,
+            is_rolled_up_micro_interest: false,
+            rolled_up_count: 1,
+            rolled_up_transaction_ids: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCategorizeRequest {
+    pub transaction_ids: Vec<Uuid>,
+    pub category_id: Uuid,
+    pub create_rule: Option<bool>,
+    #[validate(length(max = 200, message = "Pola aturan maksimal 200 karakter"))]
+    pub rule_pattern: Option<String>,
+    pub rule_operator: Option<MerchantMatchOperator>,
+    pub rule_direction: Option<RuleDirection>,
+    #[validate(length(max = 120, message = "Nama merchant maksimal 120 karakter"))]
+    pub canonical_merchant_name: Option<String>,
+    pub rule_priority: Option<i16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCategorizeResponse {
+    pub updated_count: u64,
+    pub created_rule_id: Option<Uuid>,
 }

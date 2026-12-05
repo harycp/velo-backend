@@ -2,7 +2,7 @@
 //! Zero SQL, zero Redis, zero business logic.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
     Router,
@@ -11,9 +11,10 @@ use uuid::Uuid;
 
 use crate::{
     domain::transaction::{
-        CreateRefundRequest, CreateSplitTransactionRequest, CreateTransactionRequest,
+        BulkCategorizeRequest, BulkCategorizeResponse, CreateRefundRequest,
+        CreateSplitTransactionRequest, CreateTransactionRequest, ListTransactionsQuery,
         ReimbursementSettlementResponse, SettleReimbursementRequest, SplitTransactionResponse,
-        Transaction, TransactionSplit, UpdateTransactionRequest,
+        Transaction, TransactionListItem, TransactionSplit, UpdateTransactionRequest,
     },
     modules::transaction::usecase::{TransactionStore, TransactionUsecase},
     pkg::{
@@ -34,11 +35,18 @@ pub fn routes<R: TransactionStore, G: WorkspaceMembershipResolver>(
     workspace_guard: WorkspaceGuardState<G>,
 ) -> Router {
     let router = Router::new()
-        .route("/api/v1/transactions", post(create_transaction::<R>))
+        .route(
+            "/api/v1/transactions",
+            get(list_transactions::<R>).post(create_transaction::<R>),
+        )
         .route("/api/v1/transactions/refund", post(create_refund::<R>))
         .route(
             "/api/v1/transactions/split",
             post(create_split_transaction::<R>),
+        )
+        .route(
+            "/api/v1/transactions/bulk-categorize",
+            post(bulk_categorize::<R>),
         )
         .route(
             "/api/v1/transactions/{transaction_id}",
@@ -180,6 +188,35 @@ async fn settle_reimbursement<R: TransactionStore>(
     Ok(ApiResponse::created(
         settled,
         "Pelunasan talangan berhasil dicatat tanpa memalsukan pemasukan",
+        corr_id.as_str(),
+    ))
+}
+
+async fn list_transactions<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    Query(query): Query<ListTransactionsQuery>,
+    State(usecase): State<TransactionUsecase<R>>,
+) -> AppResult<ApiResponse<Vec<TransactionListItem>>> {
+    let (items, meta) = usecase.list_transactions(&ctx, query).await?;
+    Ok(ApiResponse::ok_paginated(
+        items,
+        meta,
+        "Daftar transaksi berhasil diambil",
+        corr_id.as_str(),
+    ))
+}
+
+async fn bulk_categorize<R: TransactionStore>(
+    corr_id: CorrelationId,
+    WorkspaceCtx(ctx): WorkspaceCtx,
+    State(usecase): State<TransactionUsecase<R>>,
+    ValidatedJson(req): ValidatedJson<BulkCategorizeRequest>,
+) -> AppResult<ApiResponse<BulkCategorizeResponse>> {
+    let result = usecase.bulk_categorize(&ctx, req).await?;
+    Ok(ApiResponse::ok(
+        result,
+        "Kategorisasi massal transaksi berhasil diproses",
         corr_id.as_str(),
     ))
 }

@@ -10,14 +10,16 @@ use uuid::Uuid;
 use crate::{
     domain::{
         category::CategoryKind,
+        common::MerchantMatchOperator,
         transaction::{
             AdjustmentDirection, Transaction, TransactionSource, TransactionSplit,
             TransactionStatus, TransactionType,
         },
     },
     modules::transaction::ports::{
-        AccountDelta, BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewSplitItemRecord,
-        NewTransactionRecord, TransactionMutationData, TransactionStore,
+        AccountDelta, BalanceMutationPlan, CategoryLookup, IdempotencySpec, LearnedRuleUpsertSpec,
+        NewSplitItemRecord, NewTransactionRecord, TransactionListFilter, TransactionMutationData,
+        TransactionStore,
     },
     pkg::{
         database::{map_sqlx_error, TxManager},
@@ -129,12 +131,14 @@ async fn insert_transaction_row(
             id, workspace_id, created_by, tx_type, status, transaction_date, posted_date, \
             account_id, destination_account_id, category_id, amount, adjustment_direction, \
             fee_amount, fee_category_id, description, notes, payment_method, \
-            is_split, is_reimbursable, refund_of_transaction_id, source_type \
+            is_split, is_micro_interest, needs_category_review, is_reimbursable, \
+            refund_of_transaction_id, source_type \
          ) VALUES ( \
             $1, $2, $3, $4, $5, $6, $7, \
             $8, $9, $10, $11, $12, \
             $13, $14, $15, $16, $17, \
-            $18, $19, $20, $21 \
+            $18, $19, $20, $21, \
+            $22, $23 \
          ) RETURNING {TX_SELECT_COLS}"
     );
     let row = sqlx::query_as::<_, TransactionRow>(&insert_sql)
@@ -156,6 +160,8 @@ async fn insert_transaction_row(
         .bind(&d.notes)
         .bind(&d.payment_method)
         .bind(record.is_split)
+        .bind(record.is_micro_interest)
+        .bind(record.needs_category_review)
         .bind(record.is_reimbursable)
         .bind(record.refund_of_transaction_id)
         .bind(record.source_type.as_str())
@@ -668,5 +674,176 @@ impl TransactionStore for PostgresTransactionRepository {
 
         tx.commit().await?;
         Ok((map_transaction_row(updated_orig_row)?, settlement_tx))
+    }
+
+    async fn query_transactions(
+        &self,
+        workspace_id: Uuid,
+        filter: &TransactionListFilter,
+    ) -> AppResult<(Vec<Transaction>, u64)> {
+        let search_like = filter
+            .search_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| format!("%{q}%"));
+
+        let where_clause = "WHERE t.workspace_id = $1 \
+              AND t.deleted_at IS NULL \
+              AND ($2::date IS NULL OR t.transaction_date >= $2) \
+              AND ($3::date IS NULL OR t.transaction_date <= $3) \
+              AND ($4::uuid IS NULL OR t.account_id = $4 OR t.destination_account_id = $4) \
+              AND ($5::uuid IS NULL OR t.category_id = $5 OR EXISTS ( \
+                  SELECT 1 FROM transaction_splits s \
+                  WHERE s.workspace_id = $1 AND s.transaction_id = t.id AND s.category_id = $5 \
+              )) \
+              AND ($6::varchar IS NULL OR t.tx_type = $6) \
+              AND ($7::varchar IS NULL OR t.status = $7) \
+              AND ($8::bool IS NULL OR t.needs_category_review = $8) \
+              AND ($9::text IS NULL OR t.description ILIKE $9 OR COALESCE(t.raw_bank_description, '') ILIKE $9 OR COALESCE(t.notes, '') ILIKE $9)";
+
+        macro_rules! bind_filter {
+            ($q:expr) => {
+                $q.bind(workspace_id)
+                    .bind(filter.date_from)
+                    .bind(filter.date_to)
+                    .bind(filter.account_id)
+                    .bind(filter.category_id)
+                    .bind(filter.tx_type.map(TransactionType::as_str))
+                    .bind(filter.status.map(TransactionStatus::as_str))
+                    .bind(filter.needs_category_review)
+                    .bind(&search_like)
+            };
+        }
+
+        let count_sql = format!("SELECT COUNT(*) FROM transactions t {where_clause}");
+        let total_i64: i64 = bind_filter!(sqlx::query_scalar(&count_sql))
+            .fetch_one(&self.db_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let data_sql = format!(
+            "SELECT {TX_SELECT_COLS} FROM transactions t {where_clause} \
+             ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC \
+             LIMIT COALESCE($10, 2147483647) OFFSET COALESCE($11, 0)"
+        );
+        let rows = bind_filter!(sqlx::query_as::<_, TransactionRow>(&data_sql))
+            .bind(filter.limit)
+            .bind(filter.offset)
+            .fetch_all(&self.db_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+        let items = rows
+            .into_iter()
+            .map(map_transaction_row)
+            .collect::<AppResult<Vec<_>>>()?;
+        Ok((items, u64::try_from(total_i64).unwrap_or(0)))
+    }
+
+    async fn list_splits_by_transaction_ids(
+        &self,
+        workspace_id: Uuid,
+        transaction_ids: &[Uuid],
+    ) -> AppResult<Vec<TransactionSplit>> {
+        if transaction_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query_as::<_, SplitRow>(
+            r#"
+            SELECT id, workspace_id, transaction_id, category_id, amount, notes, is_reimbursable, created_at
+            FROM transaction_splits
+            WHERE workspace_id = $1 AND transaction_id = ANY($2::uuid[])
+            ORDER BY transaction_id ASC, id ASC
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(transaction_ids)
+        .fetch_all(&self.db_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows.into_iter().map(map_split_row).collect())
+    }
+
+    async fn bulk_categorize_atomic(
+        &self,
+        workspace_id: Uuid,
+        tx_ids: &[Uuid],
+        category_id: Uuid,
+        category_kind: CategoryKind,
+        learned_rule: Option<LearnedRuleUpsertSpec>,
+    ) -> AppResult<(u64, Option<Uuid>)> {
+        let mut tx = self.tx_manager.begin().await?;
+
+        let allowed_types: &[&str] = match category_kind {
+            CategoryKind::Income => &["INCOME"],
+            CategoryKind::Expense => &["EXPENSE", "REFUND"],
+        };
+
+        let res = sqlx::query(
+            r#"
+            UPDATE transactions
+            SET category_id = $3,
+                needs_category_review = FALSE,
+                updated_at = NOW()
+            WHERE workspace_id = $1
+              AND id = ANY($2::uuid[])
+              AND deleted_at IS NULL
+              AND is_split = FALSE
+              AND tx_type = ANY($4::varchar[])
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(tx_ids)
+        .bind(category_id)
+        .bind(allowed_types)
+        .execute(tx.conn())
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let mut rule_id_out = None;
+        if let Some(rule) = learned_rule {
+            let op_str = match rule.match_operator {
+                MerchantMatchOperator::Exact => "EXACT",
+                MerchantMatchOperator::StartsWith => "STARTS_WITH",
+                MerchantMatchOperator::Contains => "CONTAINS",
+            };
+            let persisted_id: Uuid = sqlx::query_scalar(
+                r#"
+                INSERT INTO categorization_rules (
+                    id, workspace_id, priority, match_operator, pattern_upper,
+                    direction, canonical_merchant_name, target_category_id, created_by
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                ON CONFLICT (workspace_id, match_operator, pattern_upper, direction)
+                WHERE is_active = TRUE
+                DO UPDATE SET
+                    target_category_id = EXCLUDED.target_category_id,
+                    canonical_merchant_name = COALESCE(
+                        EXCLUDED.canonical_merchant_name,
+                        categorization_rules.canonical_merchant_name
+                    ),
+                    priority = EXCLUDED.priority,
+                    updated_at = NOW()
+                RETURNING id
+                "#,
+            )
+            .bind(rule.id)
+            .bind(workspace_id)
+            .bind(rule.priority)
+            .bind(op_str)
+            .bind(&rule.pattern_upper)
+            .bind(rule.direction.as_str())
+            .bind(&rule.canonical_merchant_name)
+            .bind(rule.target_category_id)
+            .bind(rule.created_by)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(map_sqlx_error)?;
+            rule_id_out = Some(persisted_id);
+        }
+
+        tx.commit().await?;
+        Ok((res.rows_affected(), rule_id_out))
     }
 }

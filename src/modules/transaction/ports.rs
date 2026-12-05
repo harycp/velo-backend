@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     domain::{
-        category::CategoryKind,
+        category::{CategoryKind, RuleDirection},
+        common::MerchantMatchOperator,
         transaction::{
             AdjustmentDirection, Transaction, TransactionSource, TransactionSplit,
             TransactionStatus, TransactionType,
@@ -69,9 +70,37 @@ pub struct NewTransactionRecord {
     pub created_by: Uuid,
     pub source_type: TransactionSource,
     pub is_split: bool,
+    pub is_micro_interest: bool,
+    pub needs_category_review: bool,
     pub is_reimbursable: bool,
     pub refund_of_transaction_id: Option<Uuid>,
     pub data: TransactionMutationData,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TransactionListFilter {
+    pub date_from: Option<Date>,
+    pub date_to: Option<Date>,
+    pub account_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub tx_type: Option<TransactionType>,
+    pub status: Option<TransactionStatus>,
+    pub needs_category_review: Option<bool>,
+    pub search_query: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LearnedRuleUpsertSpec {
+    pub id: Uuid,
+    pub priority: i16,
+    pub match_operator: MerchantMatchOperator,
+    pub pattern_upper: String,
+    pub direction: RuleDirection,
+    pub canonical_merchant_name: Option<String>,
+    pub target_category_id: Uuid,
+    pub created_by: Uuid,
 }
 
 #[derive(Debug, Clone)]
@@ -161,4 +190,29 @@ pub trait TransactionStore: Send + Sync + Clone + 'static {
         settlement_amount: Decimal,
         plan: BalanceMutationPlan,
     ) -> impl Future<Output = AppResult<(Transaction, Transaction)>> + Send;
+
+    /// Filtered ledger search with optional SQL pagination (returns `(rows, total_matching_rows)`).
+    fn query_transactions(
+        &self,
+        workspace_id: Uuid,
+        filter: &TransactionListFilter,
+    ) -> impl Future<Output = AppResult<(Vec<Transaction>, u64)>> + Send;
+
+    /// Single-query batch loader for child split lines (`WHERE workspace_id = $1 AND transaction_id = ANY($2)`).
+    fn list_splits_by_transaction_ids(
+        &self,
+        workspace_id: Uuid,
+        transaction_ids: &[Uuid],
+    ) -> impl Future<Output = AppResult<Vec<TransactionSplit>>> + Send;
+
+    /// Single-SQL bulk category triage (`WHERE workspace_id = $1 AND id = ANY($2::uuid[])`) with optional
+    /// atomic upsert into `categorization_rules`.
+    fn bulk_categorize_atomic(
+        &self,
+        workspace_id: Uuid,
+        tx_ids: &[Uuid],
+        category_id: Uuid,
+        category_kind: CategoryKind,
+        learned_rule: Option<LearnedRuleUpsertSpec>,
+    ) -> impl Future<Output = AppResult<(u64, Option<Uuid>)>> + Send;
 }

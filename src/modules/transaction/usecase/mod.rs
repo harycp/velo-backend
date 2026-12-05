@@ -1,8 +1,10 @@
 pub mod balance_calculator;
+mod bulk_categorize;
 mod create_split;
 mod create_transaction;
 mod delete_transaction;
 mod link_refund;
+pub mod list_transactions;
 mod settle_reimbursement;
 mod update_transaction;
 
@@ -80,6 +82,8 @@ impl<R: TransactionStore> TransactionUsecase<R> {
             created_by: ctx.user_id,
             source_type: TransactionSource::Manual,
             is_split,
+            is_micro_interest: false,
+            needs_category_review: false,
             is_reimbursable,
             refund_of_transaction_id,
             data,

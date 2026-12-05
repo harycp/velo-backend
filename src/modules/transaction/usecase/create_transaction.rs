@@ -93,6 +93,8 @@ impl<R: TransactionStore> TransactionUsecase<R> {
             created_by: ctx.user_id,
             source_type: TransactionSource::Manual,
             is_split: false,
+            is_micro_interest: req.is_micro_interest.unwrap_or(false),
+            needs_category_review: req.needs_category_review.unwrap_or(false),
             is_reimbursable: req.is_reimbursable.unwrap_or(false),
             refund_of_transaction_id: None,
             data: TransactionMutationData {

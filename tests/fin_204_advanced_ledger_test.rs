@@ -32,8 +32,9 @@ use finance_backend::{
     modules::transaction::{
         handler::http::routes as transaction_routes,
         ports::{
-            BalanceMutationPlan, CategoryLookup, IdempotencySpec, NewSplitItemRecord,
-            NewTransactionRecord, TransactionMutationData, TransactionStore,
+            BalanceMutationPlan, CategoryLookup, IdempotencySpec, LearnedRuleUpsertSpec,
+            NewSplitItemRecord, NewTransactionRecord, TransactionListFilter,
+            TransactionMutationData, TransactionStore,
         },
         usecase::TransactionUsecase,
     },
@@ -375,6 +376,33 @@ impl TransactionStore for MockAdvStore {
         st.transactions
             .insert(settlement_tx.id, settlement_tx.clone());
         Ok((updated_orig, settlement_tx))
+    }
+
+    async fn query_transactions(
+        &self,
+        _workspace_id: Uuid,
+        _filter: &TransactionListFilter,
+    ) -> AppResult<(Vec<Transaction>, u64)> {
+        Ok((Vec::new(), 0))
+    }
+
+    async fn list_splits_by_transaction_ids(
+        &self,
+        _workspace_id: Uuid,
+        _transaction_ids: &[Uuid],
+    ) -> AppResult<Vec<TransactionSplit>> {
+        Ok(Vec::new())
+    }
+
+    async fn bulk_categorize_atomic(
+        &self,
+        _workspace_id: Uuid,
+        _tx_ids: &[Uuid],
+        _category_id: Uuid,
+        _category_kind: CategoryKind,
+        _learned_rule: Option<LearnedRuleUpsertSpec>,
+    ) -> AppResult<(u64, Option<Uuid>)> {
+        Ok((0, None))
     }
 }
 
