@@ -175,20 +175,21 @@
       },
       "RegisterRequest": {
         "type": "object",
-        "required": ["fullName", "email", "password"],
+        "required": ["fullName", "email", "password", "clientPlatform"],
         "properties": {
           "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "email": { "type": "string", "format": "email" },
-          "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+          "password": { "type": "string", "minLength": 8, "maxLength": 128 },
+          "clientPlatform": { "type": "string", "enum": ["WEB", "DESKTOP", "ANDROID"] }
         }
       },
       "LoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": ["email", "password", "clientPlatform"],
         "properties": {
           "email": { "type": "string", "format": "email" },
           "password": { "type": "string" },
-          "deviceName": { "type": ["string", "null"] }
+          "clientPlatform": { "type": "string", "enum": ["WEB", "DESKTOP", "ANDROID"] }
         }
       },
       "AuthTokensData": {
@@ -1309,7 +1310,7 @@
         "security": [{ "BearerAuth": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/XWorkspaceId" },
-          { "name": "month", "in": "query", "required": false, "description": "Optional YYYY-MM period (defaults to current WIB month)", "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+          { "name": "periodMonth", "in": "query", "required": false, "description": "Optional YYYY-MM period (defaults to current WIB month)", "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
         ],
         "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
       }
@@ -1322,7 +1323,7 @@
         "security": [{ "BearerAuth": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/XWorkspaceId" },
-          { "name": "month", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+          { "name": "periodMonth", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
         ],
         "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
       }
@@ -1334,8 +1335,7 @@
         "summary": "Execute 22 automated data-integrity & reconciliation health checks (CHK_01..CHK_22: 6 ERROR + 16 WARNING)",
         "security": [{ "BearerAuth": [] }],
         "parameters": [
-          { "$ref": "#/components/parameters/XWorkspaceId" },
-          { "name": "month", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+          { "$ref": "#/components/parameters/XWorkspaceId" }
         ],
         "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
       }

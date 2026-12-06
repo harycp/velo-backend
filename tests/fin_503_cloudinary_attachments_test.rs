@@ -735,32 +735,27 @@ async fn live_postgres_fin_503_attachments_e2e() {
             json!({
                 "fullName": "FIN503 Tester",
                 "email": email,
-                "password": "Password123!"
+                "password": "Password123!",
+                "clientPlatform": "DESKTOP"
             })
             .to_string(),
         ))
         .unwrap();
     let reg_resp = app.clone().oneshot(reg_req).await.unwrap();
-    assert_eq!(reg_resp.status(), StatusCode::CREATED);
+    let reg_status = reg_resp.status();
     let reg_body: Value =
         serde_json::from_slice(&to_bytes(reg_resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        reg_status,
+        StatusCode::CREATED,
+        "register failed: {reg_body}"
+    );
     let token = reg_body["data"]["accessToken"]
         .as_str()
         .unwrap()
         .to_string();
     let user_id = Uuid::parse_str(reg_body["data"]["user"]["id"].as_str().unwrap()).unwrap();
-
-    // Resolve default workspace ID
-    let ws_req = Request::builder()
-        .method(Method::GET)
-        .uri("/api/v1/workspaces/current")
-        .header(AUTHORIZATION, format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap();
-    let ws_resp = app.clone().oneshot(ws_req).await.unwrap();
-    let ws_body: Value =
-        serde_json::from_slice(&to_bytes(ws_resp.into_body(), usize::MAX).await.unwrap()).unwrap();
-    let ws_id = Uuid::parse_str(ws_body["data"]["id"].as_str().unwrap()).unwrap();
+    let ws_id = Uuid::parse_str(reg_body["data"]["defaultWorkspaceId"].as_str().unwrap()).unwrap();
 
     // Sign -> Confirm -> List -> Delete USER_AVATAR on live Postgres
     let (status, sig) = send_json(

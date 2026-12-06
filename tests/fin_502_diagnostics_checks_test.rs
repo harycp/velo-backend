@@ -593,8 +593,8 @@ async fn live_postgres_fin_502_diagnostics_22_checks_sql_e2e() {
         .unwrap()
         .to_string();
 
-    let diag = json_body(
-        app.oneshot(
+    let diag_resp = app
+        .oneshot(
             Request::builder()
                 .method(Method::GET)
                 .uri("/api/v1/diagnostics/checks")
@@ -604,9 +604,14 @@ async fn live_postgres_fin_502_diagnostics_22_checks_sql_e2e() {
                 .unwrap(),
         )
         .await
-        .unwrap(),
-    )
-    .await;
+        .unwrap();
+    let diag_status = diag_resp.status();
+    let diag = json_body(diag_resp).await;
+    assert_eq!(
+        diag_status,
+        StatusCode::OK,
+        "GET /api/v1/diagnostics/checks failed: {diag}"
+    );
     assert_eq!(diag["data"]["totalChecks"], 22);
     assert_eq!(diag["data"]["errorChecksTriggered"], 0);
     // Fresh workspace has no Emergency Fund goal yet -> CHK_20 warning triggered (`HAS_WARNINGS`)

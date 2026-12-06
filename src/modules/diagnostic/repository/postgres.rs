@@ -202,7 +202,7 @@ impl DiagnosticStore for PostgresDiagnosticRepository {
             SELECT latest.account_id
             FROM (
                 SELECT DISTINCT ON (r.account_id)
-                    r.account_id, r.is_matched
+                    r.account_id, r.discrepancy_amount
                 FROM account_reconciliations AS r
                 INNER JOIN accounts AS a
                     ON a.id = r.account_id AND a.workspace_id = r.workspace_id
@@ -211,7 +211,7 @@ impl DiagnosticStore for PostgresDiagnosticRepository {
                   AND a.is_active = TRUE
                 ORDER BY r.account_id, r.statement_date DESC, r.created_at DESC
             ) AS latest
-            WHERE latest.is_matched = FALSE
+            WHERE latest.discrepancy_amount <> 0
             "#,
             workspace_id,
         );
