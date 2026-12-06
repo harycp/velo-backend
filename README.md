@@ -1,6 +1,6 @@
 # Velo Personal Finance Backend (`velo-backend`)
 
-Enterprise-grade, multi-user, cross-platform (**Web**, **Desktop/Tauri**, **Android**) Personal Finance backend built in **Rust** (`axum` + `tokio` + `sqlx`) under **100% Zero-Budget ($0 Free Tier)** infrastructure constraints.
+Enterprise-grade, multi-user, cross-platform (**Web**, **Desktop/Tauri**, **Android**) Personal Finance backend built in **Rust** (`axum` + `tokio` + `sqlx`).
 
 ## Architecture & Engineering Guarantees
 
