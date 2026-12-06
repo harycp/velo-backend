@@ -12,8 +12,8 @@ use std::{net::SocketAddr, process::ExitCode};
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use velo_backend::{
-    build_app_router_with_infra,
-    config::{AppConfig, AppEnv},
+    build_app_router_with_storage,
+    config::{AppConfig, AppEnv, CloudinaryConfig},
     modules::{
         net_worth::{
             repository::PostgresNetWorthRepository,
@@ -34,6 +34,7 @@ use velo_backend::{
             },
             PublicMarketPriceFetcher,
         },
+        storage::CloudinaryClient,
     },
     AppInfra,
 };
@@ -56,8 +57,32 @@ fn init_tracing(app_env: AppEnv) {
 }
 
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("Received Ctrl+C signal, initiating graceful HTTP shutdown...");
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sigterm) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sigterm.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {
+            tracing::info!("Received SIGINT/Ctrl+C signal, initiating graceful HTTP shutdown...");
+        }
+        () = terminate => {
+            tracing::info!("Received SIGTERM signal, initiating graceful HTTP shutdown...");
+        }
+    }
 }
 
 #[tokio::main]
@@ -66,6 +91,21 @@ async fn main() -> ExitCode {
         Ok(cfg) => cfg,
         Err(err) => {
             eprintln!("Startup configuration error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let cloudinary_cfg = match CloudinaryConfig::from_env() {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("Cloudinary startup configuration error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cloudinary = match CloudinaryClient::from_config(&cloudinary_cfg) {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("Failed to initialize Cloudinary HTTP client: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -113,7 +153,7 @@ async fn main() -> ExitCode {
     let nw_snapshot_handle =
         spawn_net_worth_snapshot_job(nw_usecase, DEFAULT_NET_WORTH_SNAPSHOT_INTERVAL_SECS);
 
-    let app = build_app_router_with_infra(&cfg, infra);
+    let app = build_app_router_with_storage(&cfg, infra, cloudinary);
     let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

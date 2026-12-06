@@ -1,0 +1,1404 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Velo Personal Finance Backend API",
+    "version": "1.0.0",
+    "summary": "Zero-budget ($0 Free Tier), multi-tenant Personal Finance API in Rust (Axum + PostgreSQL + Upstash Redis + Cloudinary)",
+    "description": "Production API contract for Web, Desktop (Tauri), and Android clients. All monetary values use exact decimal strings (NUMERIC(18,2) / NUMERIC(24,8)) with camelCase JSON DTOs wrapped in a unified ApiResponse envelope. Workspace-scoped endpoints require Bearer JWT authentication and accept X-Workspace-ID (defaults to user's personal workspace when omitted). Critical mutations support Idempotency-Key."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Local development server"
+    },
+    {
+      "url": "https://api.velo-finance.example",
+      "description": "Production HTTPS endpoint"
+    }
+  ],
+  "tags": [
+    { "name": "System", "description": "Liveness and readiness probes" },
+    { "name": "Auth", "description": "Zero-trust authentication, JWT + HttpOnly refresh cookie, Google OAuth2, Email OTP & Password Reset" },
+    { "name": "Workspaces", "description": "Multi-tenant workspaces, financial preferences, and RBAC memberships (OWNER, EDITOR, VIEWER)" },
+    { "name": "Accounts", "description": "Bank, E-Wallet, Cash, Credit Card, and Investment cash accounts with balance reconciliation" },
+    { "name": "Categories", "description": "Income/Expense categories and automated merchant categorization rules" },
+    { "name": "Transactions", "description": "Atomic financial ledger (Expense, Income, Transfer, Split, Refund, Reimbursement, Bulk Categorize)" },
+    { "name": "Statement Imports", "description": "Zero-Retention in-memory PDF/CSV/OFX bank statement parsing, staging workbench, and atomic commit" },
+    { "name": "Budgets", "description": "Monthly category budgets, carry-over rollover, and real-time WIB burn-rate pacing" },
+    { "name": "Savings Goals", "description": "Savings goals, emergency fund auto-target, virtual envelopes, and ETA projection" },
+    { "name": "Recurring Bills", "description": "Scheduled recurring bills, due-soon radar, and shadow subscription / price-hike detector" },
+    { "name": "Investments", "description": "Multi-asset portfolio with Moving Average cost basis, Realized/Unrealized PnL, and L1/L2 market prices" },
+    { "name": "Net Worth", "description": "Real-time Net Worth calculation, manual assets, liabilities, and idempotent monthly snapshots" },
+    { "name": "Analytics", "description": "Parallel executive dashboard KPIs, Safe-to-Spend, 12-month charts, and 8 Financial Health Ratios (0-100)" },
+    { "name": "Diagnostics", "description": "22-check automated data integrity, ledger drift, and reconciliation audit engine (CHK_01..CHK_22)" },
+    { "name": "Attachments", "description": "Private image-only Cloudinary attachments (jpg/jpeg/png/webp, max 2 MiB, SHA-256 verified, 15m signed URLs; PDFs strictly rejected)" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Short-lived 15-minute access JWT issued by /api/v1/auth/login, /register, /google, or /refresh"
+      },
+      "RefreshCookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "velo_refresh_token",
+        "description": "Rotating 30-day HttpOnly, Secure, SameSite=Lax refresh token cookie for Web clients (Desktop/Android may also send refreshToken in JSON body)"
+      }
+    },
+    "parameters": {
+      "XWorkspaceId": {
+        "name": "X-Workspace-ID",
+        "in": "header",
+        "required": false,
+        "description": "Target workspace UUID. When omitted, defaults to the authenticated user's primary personal workspace.",
+        "schema": { "type": "string", "format": "uuid" }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Client-generated idempotency key (UUID or opaque key up to 128 chars) preventing duplicate mutations on retries.",
+        "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "XCorrelationId": {
+        "name": "X-Correlation-ID",
+        "in": "header",
+        "required": false,
+        "description": "Optional trace correlation ID (max 64 ASCII chars); echoed back in response headers and JSON correlationId.",
+        "schema": { "type": "string", "maxLength": 64 }
+      },
+      "PeriodMonth": {
+        "name": "period_month",
+        "in": "path",
+        "required": true,
+        "description": "Calendar month in YYYY-MM format (e.g. 2026-04).",
+        "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+      }
+    },
+    "schemas": {
+      "SuccessReason": {
+        "type": "string",
+        "enum": ["OK", "CREATED"]
+      },
+      "ErrorReason": {
+        "type": "string",
+        "description": "Authoritative machine-readable error dictionary matching src/pkg/error/reason.rs",
+        "enum": [
+          "BAD_REQUEST",
+          "VALIDATION_ERROR",
+          "INVALID_JSON_PAYLOAD",
+          "INVALID_CALENDAR_PERIOD",
+          "UNAUTHORIZED",
+          "INVALID_CREDENTIALS",
+          "EMAIL_NOT_VERIFIED",
+          "INVALID_OR_EXPIRED_TOKEN",
+          "INVALID_OR_EXPIRED_OTP",
+          "FORBIDDEN",
+          "WORKSPACE_ACCESS_DENIED",
+          "INSUFFICIENT_WORKSPACE_ROLE",
+          "NOT_FOUND",
+          "CONFLICT",
+          "DUPLICATE_EMAIL",
+          "DUPLICATE_IDEMPOTENCY_REQUEST",
+          "RATE_LIMIT_EXCEEDED",
+          "PAYLOAD_TOO_LARGE",
+          "INTERNAL_SERVER_ERROR",
+          "SERVICE_UNAVAILABLE",
+          "DUPLICATE_ACCOUNT_NAME",
+          "ACCOUNT_HAS_ACTIVE_TRANSACTIONS",
+          "DUPLICATE_CATEGORY_NAME",
+          "CATEGORY_KIND_MISMATCH",
+          "PROTECTED_SYSTEM_CATEGORY",
+          "INVALID_SELF_TRANSFER_SAME_ACCOUNT",
+          "MISSING_TRANSFER_DESTINATION",
+          "UNEXPECTED_TRANSFER_DESTINATION",
+          "SPLIT_AMOUNT_SUM_MISMATCH",
+          "REIMBURSED_EXCEEDS_TRANSACTION_AMOUNT",
+          "REFUND_EXCEEDS_ORIGINAL_EXPENSE",
+          "INVALID_FUTURE_TRANSACTION_DATE",
+          "UNSUPPORTED_STATEMENT_FORMAT",
+          "PDF_PASSWORD_REQUIRED",
+          "INVALID_PDF_PASSWORD",
+          "STATEMENT_PAGE_LIMIT_EXCEEDED",
+          "STATEMENT_ALREADY_IMPORTED",
+          "STATEMENT_ACCOUNT_MISMATCH",
+          "STATEMENT_CHECKSUM_MISMATCH",
+          "RUNNING_BALANCE_DISCREPANCY",
+          "IMPORT_BATCH_NOT_STAGED",
+          "IMPORT_BATCH_EXPIRED",
+          "DUPLICATE_MONTHLY_BUDGET_CATEGORY",
+          "GOAL_ALLOCATION_EXCEEDS_ACCOUNT_BALANCE",
+          "EMERGENCY_FUND_GOAL_ALREADY_EXISTS",
+          "INSUFFICIENT_INVESTMENT_UNITS",
+          "DISALLOWED_ATTACHMENT_FILE_TYPE",
+          "INVALID_ATTACHMENT_SIGNATURE"
+        ]
+      },
+      "ValidationIssue": {
+        "type": "object",
+        "required": ["field", "code", "message"],
+        "properties": {
+          "field": { "type": "string" },
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      },
+      "ApiSuccessEnvelope": {
+        "type": "object",
+        "required": ["success", "status", "message", "correlationId", "timestamp", "data"],
+        "properties": {
+          "success": { "type": "boolean", "const": true },
+          "status": { "$ref": "#/components/schemas/SuccessReason" },
+          "message": { "type": "string" },
+          "correlationId": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "data": {}
+        }
+      },
+      "ApiErrorEnvelope": {
+        "type": "object",
+        "required": ["success", "status", "message", "correlationId", "timestamp"],
+        "properties": {
+          "success": { "type": "boolean", "const": false },
+          "status": { "$ref": "#/components/schemas/ErrorReason" },
+          "message": { "type": "string" },
+          "correlationId": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "errors": {
+            "type": ["array", "null"],
+            "items": { "$ref": "#/components/schemas/ValidationIssue" }
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["fullName", "email", "password"],
+        "properties": {
+          "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string" },
+          "deviceName": { "type": ["string", "null"] }
+        }
+      },
+      "AuthTokensData": {
+        "type": "object",
+        "required": ["accessToken", "tokenType", "expiresInSeconds", "user"],
+        "properties": {
+          "accessToken": { "type": "string" },
+          "refreshToken": { "type": ["string", "null"], "description": "Returned for Desktop/Android native clients; Web receives HttpOnly cookie" },
+          "tokenType": { "type": "string", "const": "Bearer" },
+          "expiresInSeconds": { "type": "integer", "example": 900 },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "email": { "type": "string", "format": "email" },
+              "fullName": { "type": "string" },
+              "emailVerified": { "type": "boolean" }
+            }
+          }
+        }
+      },
+      "CreateTransactionRequest": {
+        "type": "object",
+        "required": ["accountId", "txType", "amount", "occurredOn"],
+        "properties": {
+          "accountId": { "type": "string", "format": "uuid" },
+          "destinationAccountId": { "type": ["string", "null"], "format": "uuid" },
+          "categoryId": { "type": ["string", "null"], "format": "uuid" },
+          "txType": { "type": "string", "enum": ["EXPENSE", "INCOME", "TRANSFER"] },
+          "status": { "type": "string", "enum": ["POSTED", "PENDING"], "default": "POSTED" },
+          "amount": { "type": "string", "description": "Exact positive decimal string (NUMERIC(18,2))", "example": "125000.00" },
+          "occurredOn": { "type": "string", "format": "date", "example": "2026-04-12" },
+          "merchantName": { "type": ["string", "null"] },
+          "description": { "type": ["string", "null"] },
+          "isReimbursable": { "type": "boolean", "default": false }
+        }
+      },
+      "RequestUploadSignatureRequest": {
+        "type": "object",
+        "required": ["entityType", "entityId", "fileExtension", "byteSize"],
+        "properties": {
+          "entityType": { "type": "string", "enum": ["TRANSACTION", "MANUAL_ASSET", "USER_AVATAR"] },
+          "entityId": { "type": "string", "format": "uuid" },
+          "fileExtension": { "type": "string", "example": "webp", "description": "Allowed: jpg, jpeg, png, webp (.pdf is strictly rejected with DISALLOWED_ATTACHMENT_FILE_TYPE)" },
+          "contentType": { "type": ["string", "null"], "enum": ["image/jpeg", "image/jpg", "image/png", "image/webp", null] },
+          "byteSize": { "type": "integer", "minimum": 1, "maximum": 2097152 }
+        }
+      },
+      "UploadSignatureResponse": {
+        "type": "object",
+        "required": ["uploadUrl", "cloudName", "apiKey", "timestamp", "folder", "publicId", "resourceType", "deliveryType", "allowedFormats", "maxBytes", "signature", "signatureAlgorithm"],
+        "properties": {
+          "uploadUrl": { "type": "string", "format": "uri" },
+          "cloudName": { "type": "string" },
+          "apiKey": { "type": "string" },
+          "timestamp": { "type": "integer" },
+          "folder": { "type": "string", "example": "workspaces/<workspace_id>/receipts" },
+          "publicId": { "type": "string" },
+          "resourceType": { "type": "string", "const": "image" },
+          "deliveryType": { "type": "string", "const": "authenticated" },
+          "allowedFormats": { "type": "string", "const": "jpg,jpeg,png,webp" },
+          "maxBytes": { "type": "integer", "const": 2097152 },
+          "signature": { "type": "string", "description": "64-char hex SHA-256 Cloudinary direct upload signature" },
+          "signatureAlgorithm": { "type": "string", "const": "sha256" }
+        }
+      },
+      "ConfirmAttachmentRequest": {
+        "type": "object",
+        "required": ["entityType", "entityId", "publicId", "cloudinaryVersion", "signature", "fileFormat", "byteSize"],
+        "properties": {
+          "entityType": { "type": "string", "enum": ["TRANSACTION", "MANUAL_ASSET", "USER_AVATAR"] },
+          "entityId": { "type": "string", "format": "uuid" },
+          "publicId": { "type": "string" },
+          "cloudinaryVersion": { "type": "string", "example": "1733500000" },
+          "signature": { "type": "string", "description": "SHA-256 signature returned by Cloudinary upload callback" },
+          "fileFormat": { "type": "string", "enum": ["jpg", "jpeg", "png", "webp"] },
+          "byteSize": { "type": "integer", "minimum": 1, "maximum": 2097152 },
+          "originalFilename": { "type": ["string", "null"] }
+        }
+      },
+      "AttachmentWithSignedUrl": {
+        "type": "object",
+        "required": ["id", "workspaceId", "uploadedBy", "entityType", "entityId", "publicId", "resourceType", "deliveryType", "fileFormat", "byteSize", "cloudinaryVersion", "createdAt", "signedUrl", "urlExpiresAt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "workspaceId": { "type": "string", "format": "uuid" },
+          "uploadedBy": { "type": "string", "format": "uuid" },
+          "entityType": { "type": "string", "enum": ["TRANSACTION", "MANUAL_ASSET", "USER_AVATAR"] },
+          "entityId": { "type": "string", "format": "uuid" },
+          "publicId": { "type": "string" },
+          "resourceType": { "type": "string", "const": "image" },
+          "deliveryType": { "type": "string", "const": "authenticated" },
+          "fileFormat": { "type": "string", "enum": ["jpg", "jpeg", "png", "webp"] },
+          "byteSize": { "type": "integer" },
+          "cloudinaryVersion": { "type": "string" },
+          "originalFilename": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "signedUrl": { "type": "string", "format": "uri", "description": "15-minute signed private Cloudinary delivery URL" },
+          "urlExpiresAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "responses": {
+      "OkResponse": {
+        "description": "Success (200 OK)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiSuccessEnvelope" } } }
+      },
+      "CreatedResponse": {
+        "description": "Resource created (201 Created)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiSuccessEnvelope" } } }
+      },
+      "ErrorResponse": {
+        "description": "Structured API error envelope",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiErrorEnvelope" } } }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["System"],
+        "operationId": "healthCheck",
+        "summary": "Liveness probe (0 DB/Redis calls)",
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": ["System"],
+        "operationId": "readinessCheck",
+        "summary": "Readiness probe verifying PostgreSQL connectivity and L1/L2 cache status",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "503": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authRegister",
+        "summary": "Register a new user, provision default personal workspace & starter categories, and issue tokens",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegisterRequest" } } } },
+        "responses": {
+          "201": { "$ref": "#/components/responses/CreatedResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "409": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authLogin",
+        "summary": "Authenticate with email and password (Argon2id + brute-force lockout protection)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "429": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/google": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authGoogleLogin",
+        "summary": "Sign in or register via verified Google OAuth2 ID Token",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authRefreshSession",
+        "summary": "Rotate refresh token (with token-theft family revocation) and mint new 15m access JWT",
+        "security": [{ "RefreshCookieAuth": [] }, {}],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/forgot-password": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authForgotPassword",
+        "summary": "Request 6-digit password reset OTP via transactional email (non-enumerating)",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "429": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authResetPassword",
+        "summary": "Reset password with valid OTP and revoke all active user sessions",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authLogout",
+        "summary": "Revoke current refresh session and publish access JWT revocation to L1/L2 cache",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["Auth"],
+        "operationId": "authGetMe",
+        "summary": "Return authenticated user profile and verification state",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email/send": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authSendVerifyEmailOtp",
+        "summary": "Send email verification OTP (with 60s resend cooldown)",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "429": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email/confirm": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "authConfirmVerifyEmailOtp",
+        "summary": "Confirm email verification OTP (max 5 attempts)",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/workspaces": {
+      "get": {
+        "tags": ["Workspaces"],
+        "operationId": "listWorkspaces",
+        "summary": "List all active workspaces the authenticated user belongs to",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Workspaces"],
+        "operationId": "createWorkspace",
+        "summary": "Create a new workspace (PERSONAL/FAMILY/BUSINESS) with default settings and starter categories",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/workspaces/current": {
+      "get": {
+        "tags": ["Workspaces"],
+        "operationId": "getCurrentWorkspace",
+        "summary": "Fetch resolved current workspace metadata and caller role",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Workspaces"],
+        "operationId": "updateCurrentWorkspace",
+        "summary": "Update current workspace metadata (OWNER only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Workspaces"],
+        "operationId": "archiveCurrentWorkspace",
+        "summary": "Soft-archive current workspace (OWNER only; personal primary workspace protected)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/workspaces/current/settings": {
+      "get": {
+        "tags": ["Workspaces"],
+        "operationId": "getWorkspaceSettings",
+        "summary": "Get financial preferences (base currency, payday, emergency fund months, 50/30/20 thresholds)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Workspaces"],
+        "operationId": "updateWorkspaceSettings",
+        "summary": "Update workspace financial preferences (OWNER/EDITOR)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/workspaces/current/members": {
+      "get": {
+        "tags": ["Workspaces"],
+        "operationId": "listWorkspaceMembers",
+        "summary": "List workspace members and their roles",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Workspaces"],
+        "operationId": "inviteWorkspaceMember",
+        "summary": "Invite an existing user by email into the workspace (OWNER only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/workspaces/current/members/{member_user_id}": {
+      "patch": {
+        "tags": ["Workspaces"],
+        "operationId": "updateWorkspaceMemberRole",
+        "summary": "Change member RBAC role (OWNER only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "member_user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Workspaces"],
+        "operationId": "removeWorkspaceMember",
+        "summary": "Remove member from workspace (OWNER only; last OWNER protected)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "member_user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/accounts": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "listAccounts",
+        "summary": "List workspace accounts with real-time cached balances",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Accounts"],
+        "operationId": "createAccount",
+        "summary": "Create a new financial account (BANK, EWALLET, CASH, CREDIT_CARD, PAYLATER, INVESTMENT_CASH)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/accounts/{account_id}": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "getAccount",
+        "summary": "Get single account details",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Accounts"],
+        "operationId": "updateAccount",
+        "summary": "Update account metadata or opening balance",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Accounts"],
+        "operationId": "archiveAccount",
+        "summary": "Archive an account (blocks hard delete if active transactions exist)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/accounts/{account_id}/reconcile": {
+      "post": {
+        "tags": ["Accounts"],
+        "operationId": "reconcileAccountBalance",
+        "summary": "Record statement ending balance reconciliation checkpoint and compute discrepancy",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/accounts/{account_id}/reconciliations": {
+      "get": {
+        "tags": ["Accounts"],
+        "operationId": "listAccountReconciliations",
+        "summary": "List historical reconciliation records for an account",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/categories": {
+      "get": {
+        "tags": ["Categories"],
+        "operationId": "listCategories",
+        "summary": "List workspace categories with kind and needs/wants budget group",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Categories"],
+        "operationId": "createCategory",
+        "summary": "Create a custom category",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/categories/{category_id}": {
+      "get": {
+        "tags": ["Categories"],
+        "operationId": "getCategory",
+        "summary": "Get category by ID",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "category_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Categories"],
+        "operationId": "updateCategory",
+        "summary": "Update category properties",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "category_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Categories"],
+        "operationId": "archiveCategory",
+        "summary": "Archive a custom category (system categories protected)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "category_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/categorization-rules": {
+      "get": {
+        "tags": ["Categories"],
+        "operationId": "listCategorizationRules",
+        "summary": "List priority-ordered automatic merchant categorization rules",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Categories"],
+        "operationId": "createCategorizationRule",
+        "summary": "Create a keyword/prefix/exact categorization rule",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/categorization-rules/evaluate": {
+      "post": {
+        "tags": ["Categories"],
+        "operationId": "evaluateCategorizationRule",
+        "summary": "Dry-run merchant description against active rules to preview matched category",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/categorization-rules/{rule_id}": {
+      "patch": {
+        "tags": ["Categories"],
+        "operationId": "updateCategorizationRule",
+        "summary": "Update a categorization rule",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "rule_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Categories"],
+        "operationId": "deleteCategorizationRule",
+        "summary": "Delete a categorization rule",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "rule_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/transactions": {
+      "get": {
+        "tags": ["Transactions"],
+        "operationId": "listTransactions",
+        "summary": "Cursor-paginated, filterable ledger transaction listing",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Transactions"],
+        "operationId": "createTransaction",
+        "summary": "Record an Expense, Income, or Transfer atomically updating account balances (supports Idempotency-Key)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateTransactionRequest" } } } },
+        "responses": {
+          "201": { "$ref": "#/components/responses/CreatedResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "409": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/transactions/refund": {
+      "post": {
+        "tags": ["Transactions"],
+        "operationId": "createRefund",
+        "summary": "Record a partial or full refund linked to an original expense (prevents over-refunding)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/transactions/split": {
+      "post": {
+        "tags": ["Transactions"],
+        "operationId": "createSplitTransaction",
+        "summary": "Create a multi-category split transaction (validates exact split sum == parent amount)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/transactions/bulk-categorize": {
+      "post": {
+        "tags": ["Transactions"],
+        "operationId": "bulkCategorizeTransactions",
+        "summary": "Assign a category across multiple uncategorized transactions in one atomic operation",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/transactions/{transaction_id}": {
+      "get": {
+        "tags": ["Transactions"],
+        "operationId": "getTransaction",
+        "summary": "Get single transaction details",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "transaction_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Transactions"],
+        "operationId": "updateTransaction",
+        "summary": "Edit transaction atomically reconciling old vs new account balance deltas",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "transaction_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Transactions"],
+        "operationId": "deleteTransaction",
+        "summary": "Soft-delete transaction and reverse its balance impact atomically",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "transaction_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/transactions/{transaction_id}/splits": {
+      "get": {
+        "tags": ["Transactions"],
+        "operationId": "listTransactionSplits",
+        "summary": "List split breakdown rows for a split transaction",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "transaction_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/transactions/{transaction_id}/settle-reimbursement": {
+      "post": {
+        "tags": ["Transactions"],
+        "operationId": "settleReimbursement",
+        "summary": "Record partial or full reimbursement settlement reducing net personal expense",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" },
+          { "name": "transaction_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/imports/upload": {
+      "post": {
+        "tags": ["Statement Imports"],
+        "operationId": "uploadStatement",
+        "summary": "Upload PDF/CSV/OFX bank statement (max 10 MiB, Zero-Retention in-memory parsing, SHA-256 dedup & running-balance audit)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["account_id", "file"],
+                "properties": {
+                  "account_id": { "type": "string", "format": "uuid" },
+                  "password": { "type": "string", "description": "Optional PDF decryption password (never logged or persisted)" },
+                  "file": { "type": "string", "format": "binary" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "$ref": "#/components/responses/CreatedResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "409": { "$ref": "#/components/responses/ErrorResponse" },
+          "422": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/imports/{batch_id}": {
+      "get": {
+        "tags": ["Statement Imports"],
+        "operationId": "getImportBatch",
+        "summary": "Inspect staged import batch summary, checksum audit, and review rows",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "batch_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Statement Imports"],
+        "operationId": "discardImportBatch",
+        "summary": "Discard a staged import batch and purge its temporary staging rows",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "batch_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/imports/{batch_id}/rows": {
+      "patch": {
+        "tags": ["Statement Imports"],
+        "operationId": "updateImportStagingRows",
+        "summary": "Edit categories, notes, transfer pairing, or skip flags in the staging workbench",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "batch_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/imports/{batch_id}/commit": {
+      "post": {
+        "tags": ["Statement Imports"],
+        "operationId": "commitImportBatch",
+        "summary": "Atomically commit approved staging rows into the ledger, update balances, record reconciliation, and purge staging rows",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" },
+          { "name": "batch_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/budgets/{period_month}": {
+      "get": {
+        "tags": ["Budgets"],
+        "operationId": "getBudgetSummary",
+        "summary": "Get monthly budget targets, carry-over rollover, net actuals, and WIB burn-rate pacing",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/PeriodMonth" }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "put": {
+        "tags": ["Budgets"],
+        "operationId": "upsertBudgets",
+        "summary": "Batch upsert monthly category budgets with optional rollover",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/PeriodMonth" }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/budgets/{period_month}/{category_id}": {
+      "delete": {
+        "tags": ["Budgets"],
+        "operationId": "deleteBudgetItem",
+        "summary": "Remove a category budget from the given month",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/PeriodMonth" },
+          { "name": "category_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/budgets/{period_month}/copy-previous": {
+      "post": {
+        "tags": ["Budgets"],
+        "operationId": "copyPreviousMonthBudgets",
+        "summary": "Clone previous month's budget allocations and compute rollover balances",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/PeriodMonth" }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/goals": {
+      "get": {
+        "tags": ["Savings Goals"],
+        "operationId": "listGoals",
+        "summary": "List savings goals with live virtual envelope balances, emergency-fund auto-target, and ETA projections",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Savings Goals"],
+        "operationId": "createGoal",
+        "summary": "Create a savings goal or workspace Emergency Fund goal",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/goals/{goal_id}": {
+      "get": {
+        "tags": ["Savings Goals"],
+        "operationId": "getGoal",
+        "summary": "Get hydrated savings goal details and virtual allocations",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "goal_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Savings Goals"],
+        "operationId": "updateGoal",
+        "summary": "Update savings goal target, monthly contribution, or deadline",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "goal_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Savings Goals"],
+        "operationId": "archiveGoal",
+        "summary": "Archive a savings goal and release virtual envelope reservations",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "goal_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/goals/{goal_id}/allocations": {
+      "put": {
+        "tags": ["Savings Goals"],
+        "operationId": "allocateGoalEnvelope",
+        "summary": "Assign or update a virtual envelope amount from a liquid account (blocks over-allocation beyond cached_balance)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "goal_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/goals/{goal_id}/allocations/{account_id}": {
+      "delete": {
+        "tags": ["Savings Goals"],
+        "operationId": "removeGoalEnvelope",
+        "summary": "Remove virtual envelope reservation for an account from a goal",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "goal_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/bills": {
+      "get": {
+        "tags": ["Recurring Bills"],
+        "operationId": "listBills",
+        "summary": "List recurring bills with WIB due-date status (PAID, DUE_SOON, OVERDUE, UPCOMING)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Recurring Bills"],
+        "operationId": "createBill",
+        "summary": "Create a recurring bill schedule",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/bills/shadow-subscriptions": {
+      "get": {
+        "tags": ["Recurring Bills"],
+        "operationId": "detectShadowSubscriptions",
+        "summary": "Detect untracked monthly subscriptions and silent price hikes from historical transactions",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/bills/{bill_id}": {
+      "get": {
+        "tags": ["Recurring Bills"],
+        "operationId": "getBill",
+        "summary": "Get recurring bill details",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "bill_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Recurring Bills"],
+        "operationId": "updateBill",
+        "summary": "Update recurring bill schedule or amount",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "bill_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Recurring Bills"],
+        "operationId": "deactivateBill",
+        "summary": "Deactivate a recurring bill",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "bill_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/investments": {
+      "get": {
+        "tags": ["Investments"],
+        "operationId": "getInvestmentPortfolio",
+        "summary": "Get full investment portfolio with Moving Average cost basis, Realized/Unrealized PnL, and cached L1/L2 market prices (0 external HTTP calls)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/investments/assets": {
+      "post": {
+        "tags": ["Investments"],
+        "operationId": "createInvestmentAsset",
+        "summary": "Register an investment instrument (IDX Stock, US Stock, Crypto, Gold, Mutual Fund, SBN)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/investments/assets/{asset_id}": {
+      "get": {
+        "tags": ["Investments"],
+        "operationId": "getInvestmentAssetDetail",
+        "summary": "Get single investment position metrics and chronological trade history",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "patch": {
+        "tags": ["Investments"],
+        "operationId": "updateInvestmentAsset",
+        "summary": "Update instrument metadata or manual fallback price",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Investments"],
+        "operationId": "archiveInvestmentAsset",
+        "summary": "Archive an investment instrument",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/investments/assets/{asset_id}/trades": {
+      "post": {
+        "tags": ["Investments"],
+        "operationId": "recordInvestmentTrade",
+        "summary": "Record BUY, SELL, or DIVIDEND trade (exact NUMERIC(24,8) units; atomically settles cash account balance)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/net-worth": {
+      "get": {
+        "tags": ["Net Worth"],
+        "operationId": "getNetWorth",
+        "summary": "Compute real-time Net Worth (Cash + Investments + Manual Assets - Negative Credit Cards/Paylater - Liabilities) and 12m snapshot trend",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/net-worth/snapshots": {
+      "post": {
+        "tags": ["Net Worth"],
+        "operationId": "recordNetWorthSnapshot",
+        "summary": "Idempotently UPSERT monthly Net Worth snapshot for the workspace",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/net-worth/manual-assets": {
+      "get": {
+        "tags": ["Net Worth"],
+        "operationId": "listManualAssets",
+        "summary": "List manual physical assets (Property, Vehicle, Physical Gold, etc.)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Net Worth"],
+        "operationId": "createManualAsset",
+        "summary": "Create a manual physical asset",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/net-worth/manual-assets/{asset_id}": {
+      "patch": {
+        "tags": ["Net Worth"],
+        "operationId": "updateManualAsset",
+        "summary": "Update manual asset valuation or metadata",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Net Worth"],
+        "operationId": "archiveManualAsset",
+        "summary": "Archive a manual asset",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "asset_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/net-worth/liabilities": {
+      "get": {
+        "tags": ["Net Worth"],
+        "operationId": "listLiabilities",
+        "summary": "List workspace liabilities (KPR, KTA, Auto Loan, Installments)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Net Worth"],
+        "operationId": "createLiability",
+        "summary": "Create a liability record",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "responses": { "201": { "$ref": "#/components/responses/CreatedResponse" } }
+      }
+    },
+    "/api/v1/net-worth/liabilities/{liability_id}": {
+      "patch": {
+        "tags": ["Net Worth"],
+        "operationId": "updateLiability",
+        "summary": "Update liability remaining principal, monthly payment, or remaining tenor",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "liability_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "delete": {
+        "tags": ["Net Worth"],
+        "operationId": "archiveLiability",
+        "summary": "Archive a paid-off liability",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "liability_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/analytics/dashboard": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "getDashboard",
+        "summary": "Parallel executive dashboard aggregator (5 KPIs + MoM, Safe-to-Spend, 12m charts, top 6 budgets, bills, goals, insights)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "month", "in": "query", "required": false, "description": "Optional YYYY-MM period (defaults to current WIB month)", "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/analytics/ratios": {
+      "get": {
+        "tags": ["Analytics"],
+        "operationId": "getFinancialRatios",
+        "summary": "Compute 8 Financial Health Ratios and composite 0-100 score (zero-denominator safe, returns NO_DATA without NaN)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "month", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/diagnostics/checks": {
+      "get": {
+        "tags": ["Diagnostics"],
+        "operationId": "runDiagnosticChecks",
+        "summary": "Execute 22 automated data-integrity & reconciliation health checks (CHK_01..CHK_22: 6 ERROR + 16 WARNING)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "month", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      }
+    },
+    "/api/v1/attachments/upload-signature": {
+      "post": {
+        "tags": ["Attachments"],
+        "operationId": "signAttachmentUpload",
+        "summary": "Issue signed Cloudinary direct upload parameters (images only: jpg/jpeg/png/webp, max 2 MiB, type=authenticated; strictly rejects .pdf)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RequestUploadSignatureRequest" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "503": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/attachments": {
+      "get": {
+        "tags": ["Attachments"],
+        "operationId": "listAttachments",
+        "summary": "List private attachments for an entity hydrated with 15-minute signed Cloudinary delivery URLs",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "entityType", "in": "query", "required": true, "schema": { "type": "string", "enum": ["TRANSACTION", "MANUAL_ASSET", "USER_AVATAR"] } },
+          { "name": "entityId", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/OkResponse" } }
+      },
+      "post": {
+        "tags": ["Attachments"],
+        "operationId": "confirmAttachment",
+        "summary": "Cryptographically verify Cloudinary SHA-256 upload callback signature and workspace public_id prefix before persisting metadata",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/XWorkspaceId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmAttachmentRequest" } } } },
+        "responses": {
+          "201": { "$ref": "#/components/responses/CreatedResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/v1/attachments/{attachment_id}": {
+      "delete": {
+        "tags": ["Attachments"],
+        "operationId": "deleteAttachment",
+        "summary": "Destroy private image asset remotely on Cloudinary and remove database metadata",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/XWorkspaceId" },
+          { "name": "attachment_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    }
+  }
+}

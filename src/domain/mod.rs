@@ -1,5 +1,6 @@
 pub mod account;
 pub mod analytics;
+pub mod attachment;
 pub mod auth;
 pub mod bill;
 pub mod budget;

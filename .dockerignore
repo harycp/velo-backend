@@ -1,0 +1,29 @@
+# Build & local caches
+target/
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+
+# Environment secrets (NEVER bake secrets into container images)
+.env
+.env.*
+!.env.example
+
+# Documentation, tests, and local fixtures (not needed inside the runtime image)
+tests/
+docs/
+README.md
+jira_backlog_tickets.md
+sonar-project.properties
+.jscpd.json
+*.md
+*.pdf
+*.xlsx
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.log

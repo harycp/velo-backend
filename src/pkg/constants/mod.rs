@@ -130,3 +130,9 @@ pub const YAHOO_FINANCE_CHART_BASE_URL: &str = "https://query1.finance.yahoo.com
 pub const COINGECKO_SIMPLE_PRICE_URL: &str = "https://api.coingecko.com/api/v3/simple/price";
 pub const CANONICAL_FX_USDIDR_SYMBOL: &str = "FX:USDIDR";
 pub const CANONICAL_GOLD_GRAM_IDR_SYMBOL: &str = "METAL:XAU_GRAM_IDR";
+
+/// Cloudinary private attachment constraints ($0 Free Tier: 25 credits/month, images only, max 2 MiB).
+pub const MAX_ATTACHMENT_IMAGE_BYTES: u32 = 2 * 1024 * 1024;
+pub const ATTACHMENT_SIGNED_URL_TTL_SECS: i64 = 15 * 60;
+pub const CLOUDINARY_API_BASE_URL: &str = "https://api.cloudinary.com/v1_1";
+pub const CLOUDINARY_DELIVERY_BASE_URL: &str = "https://res.cloudinary.com";

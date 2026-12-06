@@ -35,6 +35,10 @@ use crate::{
             handler::http::routes as analytics_routes, repository::PostgresAnalyticsRepository,
             usecase::AnalyticsUsecase,
         },
+        attachment::{
+            handler::http::routes as attachment_routes, repository::PostgresAttachmentRepository,
+            usecase::AttachmentUsecase,
+        },
         auth::{
             handler::http::routes as auth_routes, repository::PostgresAuthRepository,
             usecase::AuthUsecase,
@@ -104,6 +108,7 @@ use crate::{
         },
         parser::StatementParserRegistry,
         security::google::GoogleHttpVerifier,
+        storage::CloudinaryClient,
     },
 };
 
@@ -166,6 +171,15 @@ impl AppInfra {
 
 /// Constructs the complete Axum HTTP router using explicit shared infrastructure handles.
 pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
+    build_app_router_with_storage(cfg, infra, CloudinaryClient::from_env_or_disabled())
+}
+
+/// Constructs the complete Axum HTTP router with an explicit Cloudinary storage client.
+pub fn build_app_router_with_storage(
+    cfg: &AppConfig,
+    infra: AppInfra,
+    cloudinary: CloudinaryClient,
+) -> Router {
     let system_repo = SystemRepository::new(infra.db_pool.clone(), infra.cache.clone());
     let system_usecase =
         SystemUsecase::new(cfg.app_name.clone(), cfg.app_env.as_str(), system_repo);
@@ -239,13 +253,16 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         net_worth_usecase.clone(),
     );
 
-    let diagnostic_repo = PostgresDiagnosticRepository::new(infra.db_pool);
+    let diagnostic_repo = PostgresDiagnosticRepository::new(infra.db_pool.clone());
     let diagnostic_usecase = DiagnosticUsecase::new(
         diagnostic_repo,
         budget_usecase.clone(),
         bill_usecase.clone(),
         goal_usecase.clone(),
     );
+
+    let attachment_repo = PostgresAttachmentRepository::new(infra.db_pool);
+    let attachment_usecase = AttachmentUsecase::new(attachment_repo, cloudinary);
 
     let rate_limiter = IpRateLimiter::per_minute(cfg.rate_limit_per_minute);
 
@@ -340,6 +357,11 @@ pub fn build_app_router_with_infra(cfg: &AppConfig, infra: AppInfra) -> Router {
         ))
         .merge(diagnostic_routes(
             diagnostic_usecase,
+            auth_guard.clone(),
+            workspace_guard.clone(),
+        ))
+        .merge(attachment_routes(
+            attachment_usecase,
             auth_guard,
             workspace_guard,
         ))

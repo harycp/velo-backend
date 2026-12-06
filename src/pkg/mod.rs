@@ -8,5 +8,6 @@ pub mod middleware;
 pub mod parser;
 pub mod response;
 pub mod security;
+pub mod storage;
 pub mod time;
 pub mod validator;

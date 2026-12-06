@@ -120,6 +120,50 @@ pub struct GoogleOAuthConfig {
     pub client_id: Option<String>,
 }
 
+/// Optional Cloudinary ($0 Free Tier) configuration with fail-fast partial-config guard.
+#[derive(Debug, Clone, Default)]
+pub struct CloudinaryConfig {
+    pub cloud_name: Option<String>,
+    pub api_key: Option<String>,
+    pub api_secret: Option<SecretString>,
+}
+
+impl CloudinaryConfig {
+    pub fn from_env() -> AppResult<Self> {
+        let _ = dotenvy::dotenv();
+        Self::from_lookup(|k| env::var(k).ok())
+    }
+
+    pub fn from_lookup(mut get_var: impl FnMut(&str) -> Option<String>) -> AppResult<Self> {
+        let cloud_name = get_var("CLOUDINARY_CLOUD_NAME").filter(|v| !v.trim().is_empty());
+        let api_key = get_var("CLOUDINARY_API_KEY").filter(|v| !v.trim().is_empty());
+        let api_secret = get_var("CLOUDINARY_API_SECRET")
+            .filter(|v| !v.trim().is_empty())
+            .map(SecretString::from);
+
+        let present_count = usize::from(cloud_name.is_some())
+            + usize::from(api_key.is_some())
+            + usize::from(api_secret.is_some());
+        if present_count > 0 && present_count < 3 {
+            return Err(AppError::bad_request(
+                ErrorReason::ValidationError,
+                "Konfigurasi Cloudinary tidak lengkap: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, dan CLOUDINARY_API_SECRET wajib diisi bersamaan",
+            ));
+        }
+
+        Ok(Self {
+            cloud_name,
+            api_key,
+            api_secret,
+        })
+    }
+
+    #[must_use]
+    pub const fn is_configured(&self) -> bool {
+        self.cloud_name.is_some() && self.api_key.is_some() && self.api_secret.is_some()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub app_name: String,
