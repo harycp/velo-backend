@@ -12,9 +12,9 @@ Enterprise-grade, multi-user, cross-platform (**Web**, **Desktop/Tauri**, **Andr
 - **Zero-Budget L1+L2 Hybrid Cache:** In-process `moka` (L1) sits in front of Upstash Redis (L2). Hot authenticated `GET` endpoints execute with **0 Upstash Redis commands** per request, keeping monthly usage far under the 500k free-tier ceiling.
 - **Private Image-Only Attachments:** Cloudinary Signed Direct Upload (`type=authenticated`, `jpg/jpeg/png/webp`, max `2 MiB`) with cryptographic SHA-256 callback verification and 15-minute signed delivery URLs. `.pdf` uploads are strictly rejected (`400 DISALLOWED_ATTACHMENT_FILE_TYPE`).
 
-## $0 Free-Tier Stack
+## Stack
 
-| Component | Recommended Free-Tier Provider | Purpose |
+| Component | Recommended Provider | Purpose |
 | :--- | :--- | :--- |
 | **Compute** | Render / Koyeb / Fly.io (512 MB RAM) | Distroless Rust binary (`< 30 MB` image, `< 35 MB` idle RAM) |
 | **Database** | Supabase PostgreSQL (500 MB) | Supavisor Transaction Pooler (`6543`) + Direct (`5432`) migrations |
